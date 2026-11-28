@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <!-- The name shown on the phone (launcher, quick tile, notifications, emails). Change it here only. -->
-    <string name="app_name">Pocket Link</string>
+    <string name="app_name">Voxlink</string>
+    <string name="tile_voice">Voice commands</string>
 </resources>

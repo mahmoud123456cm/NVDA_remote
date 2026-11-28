@@ -241,6 +241,9 @@ object Remote {
     fun applySpeak(b: Boolean) { speak = b; if (!b) tts?.stop(); publish() }
     fun toggleMute() { applySpeak(!speak); vibrate(60); Cue.play(if (speak) "unmuted" else "muted") }
 
+    /** Mutes or unmutes on purpose (the voice commands "mute" and "unmute"), whatever the state was. */
+    fun setMuted(muted: Boolean) { applySpeak(!muted); vibrate(60); Cue.play(if (speak) "unmuted" else "muted") }
+
     /** Speaks on the phone (used for the gesture practice mode). flush = cut off anything still being spoken. */
     fun say(msg: String, flush: Boolean = false) {
         if (ttsReady) tts?.speak(msg, if (flush) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD, null, "local")
@@ -268,7 +271,15 @@ object Remote {
         watchNetwork(app)
         ConnLog.add("Connect requested: $host:$port")
         val svc = Intent(app, RemoteService::class.java)
-        if (Build.VERSION.SDK_INT >= 26) app.startForegroundService(svc) else app.startService(svc)
+        // Android refuses to start a service from the background (for example a voice command while the app is closed).
+        // The connection still works then, because the voice service keeps the app alive.
+        try {
+            if (Build.VERSION.SDK_INT >= 26) app.startForegroundService(svc) else app.startService(svc)
+        } catch (e: Exception) { CrashLog.log("connection service", e) }
+        // "Start voice commands automatically when I connect" (the app is on screen now, so the microphone may start)
+        try {
+            if (Store.prefs(app).getBoolean("voiceAuto", false) && !VoiceEngine.on && AppState.visible && VoiceEngine.hasMic(app)) VoiceEngine.start()
+        } catch (e: Exception) { CrashLog.log("voice auto start", e) }
         Thread {
             var lastError: String? = null
             while (active && gen == generation) {
@@ -826,6 +837,9 @@ object Remote {
             }
         }
     }
+
+    /** True when this character can be typed as key presses (accented and Arabic letters cannot). */
+    fun canType(c: Char): Boolean = charToKey(c) != null
 
     private fun charToKey(c: Char): Pair<Int, Boolean>? {
         if (c in 'a'..'z') return Pair(c.uppercaseChar().code, false)

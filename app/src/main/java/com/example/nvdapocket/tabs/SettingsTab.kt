@@ -111,6 +111,10 @@ class SettingsTab(act: MainActivity, ui: Ui) : Tab(act, ui) {
         p.addView(ui.label("Updates"))
         p.addView(ui.note("Installed build: ${Updater.currentBuild(act)}"))
         p.addView(ui.button("Check for updates") { Updater.check(act) })
+        val autoUpd = ui.check("Check for updates when the app opens (at most every 6 hours)", act.prefs.getBoolean("autoUpdate", true))
+        autoUpd.setOnCheckedChangeListener { _, c -> act.prefs.edit().putBoolean("autoUpdate", c).apply() }
+        p.addView(autoUpd)
+        p.addView(ui.note("A new build is downloaded by the app itself and installed by Android after you confirm. The first time, Android asks you to allow installing from this app."))
         p.addView(ui.note("Quick tile: swipe down the Android quick settings, edit tiles, and add \"${App.name(act)}\" for one-tap connect."))
 
         p.addView(ui.label("Problems"))

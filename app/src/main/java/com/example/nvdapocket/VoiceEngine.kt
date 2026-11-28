@@ -34,7 +34,17 @@ object VoiceEngine {
     @Volatile private var silentActive = false      // the silent offline engine is the one listening (see WakeEngine)
     private val restart = Runnable { listen() }
 
+    /** Command words the installed voice model does not know (so they cannot be said), for the Voice tab. */
+    @Volatile var missingWords: List<String> = emptyList(); private set
+
     fun init(c: Context) { app = c.applicationContext }
+
+    fun setMissing(l: List<String>) {
+        if (l == missingWords) return
+        missingWords = l
+        if (l.isNotEmpty()) ConnLog.add("The voice model does not know these command words: " + l.joinToString(", "))
+        main.post { listener?.invoke() }
+    }
 
     private fun prefs() = Store.prefs(app!!)
 
@@ -51,6 +61,8 @@ object VoiceEngine {
             if (on) return@post
             if (!hasMic(c)) { setStatus("Voice: microphone permission needed"); return@post }
             on = true; errors = 0; awaitUntil = 0
+            Dictation.reset()
+            VoiceTile.refresh(c)
             silentActive = silentWanted(c)
             try {
                 val i = Intent(c, VoiceService::class.java)
@@ -66,6 +78,8 @@ object VoiceEngine {
         main.post {
             if (!on) return@post
             on = false; dictation = false
+            Dictation.reset()
+            app?.let { VoiceTile.refresh(it) }
             main.removeCallbacks(restart)
             WakeEngine.stop()
             silentActive = false
@@ -80,6 +94,7 @@ object VoiceEngine {
         main.post {
             if (b == dictation) return@post
             dictation = b
+            Dictation.reset()
             if (!on) { start(if (b) "dictation_on" else "voice_on"); return@post }
             setStatus(if (b) "Voice: dictation on (say stop dictation to end)" else "Voice: listening...")
             cueThenListen(if (b) "dictation_on" else "dictation_off")
@@ -164,20 +179,28 @@ object VoiceEngine {
     private fun silentWanted(c: Context) = silentPref(c) && VoiceModels.installed(c, Voice.lang)
 
     /** A finished sentence from the silent engine (any thread). */
-    fun onVoiceText(text: String, gated: Boolean = false) {
+    fun onVoiceText(text: String, gated: Boolean = false) = onVoiceText(listOf(text), gated)
+
+    /** Several readings of one sentence, best first: the first one that is a command wins. */
+    fun onVoiceText(texts: List<String>, gated: Boolean = false) {
         main.post {
             if (!on) return@post
-            var t = text.trim().lowercase()
-            if (t.isEmpty()) return@post
             val p = prefs()
             val wake = (p.getString("wake", "computer") ?: "").trim().lowercase()
-            if (!dictation && p.getBoolean("wakeOn", true) && wake.isNotEmpty() && SystemClock.uptimeMillis() >= awaitUntil) {
-                val i = t.indexOf(wake)
-                if (i >= 0) t = t.substring(i)          // drop any word recognised before the wake word
-                else if (gated) t = "$wake $t"          // the wake-word detector did hear it, the full text just spelled it differently
-                else return@post                        // not for us
+            val useWake = !dictation && p.getBoolean("wakeOn", true) && wake.isNotEmpty() && SystemClock.uptimeMillis() >= awaitUntil
+            val out = ArrayList<String>()
+            for (raw in texts) {
+                var t = raw.trim().lowercase()
+                if (t.isEmpty()) continue
+                if (useWake) {
+                    val i = t.indexOf(wake)
+                    if (i >= 0) t = t.substring(i)          // drop any word recognised before the wake word
+                    else if (gated) t = "$wake $t"          // the wake-word detector did hear it, the full text just spelled it differently
+                    else continue                           // not for us
+                }
+                out.add(t)
             }
-            handle(listOf(t))
+            if (out.isNotEmpty()) handle(out)
         }
     }
 
@@ -196,8 +219,8 @@ object VoiceEngine {
         val low = list.map { it.lowercase() }
         if (low.any { it.contains("stop listening") }) { stop(); return }
         if (dictation) {
-            if (low.any { it.contains("stop dictation") }) { dictation = false; setStatus("Voice: listening..."); cueThenListen("dictation_off"); return }
-            Remote.sendText(list[0] + " ")
+            if (low.any { it.contains("stop dictation") }) { dictation = false; Dictation.reset(); setStatus("Voice: listening..."); cueThenListen("dictation_off"); return }
+            typeDictation(list[0])
             setStatus("Dictated: ${list[0]}")
             listenSoon(100)
             return
@@ -221,6 +244,7 @@ object VoiceEngine {
         awaitUntil = 0
         if (cands.any { it.lowercase().contains("start dictation") }) {
             dictation = true
+            Dictation.reset()
             setStatus("Voice: dictation on (say stop dictation to end)")
             cueThenListen("dictation_on")
             return
@@ -232,9 +256,26 @@ object VoiceEngine {
         result(false)
     }
 
+    /**
+     * Types a dictated sentence. Spoken punctuation turns into symbols and "new line" presses Enter (see Dictation).
+     * Text with letters that cannot be typed as key presses (accents, Arabic) goes through the PC clipboard instead.
+     */
+    private fun typeDictation(text: String) {
+        val ops = Dictation.process(text, Voice.lang, prefs().getBoolean("dictPunct", true))
+        if (ops.isEmpty()) return
+        val typable = ops.all { o -> o.text == null || o.text.all { Remote.canType(it) } }
+        if (typable) {
+            for (o in ops) { if (o.text != null) Remote.sendText(o.text) else Remote.tap(o.key) }
+        } else {
+            Remote.deliver("paste", ops.joinToString("") { it.text ?: "\n" })
+        }
+    }
+
     private fun result(ok: Boolean) {
         val p = prefs()
         if (p.getBoolean("vib", true)) Remote.vibrate(if (ok) 40 else 150)
+        // a command that spoke its own answer (status) needs no "done" cue on top of it
+        if (ok && Voice.takeQuiet()) { listenSoon(200); return }
         if (p.getBoolean("cueCmd", true)) cueThenListen(if (ok) "cmd_ok" else "cmd_fail") else listenSoon(200)
     }
 }

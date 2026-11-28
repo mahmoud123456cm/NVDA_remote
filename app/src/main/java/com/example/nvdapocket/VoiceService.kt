@@ -29,7 +29,7 @@ class VoiceService : Service() {
         val b = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(this, "voice") else Notification.Builder(this)
         b.setContentTitle(App.name(this) + " voice commands")
             .setContentText("Listening for commands")
-            .setSmallIcon(android.R.drawable.ic_btn_speak_now)
+            .setSmallIcon(R.drawable.ic_stat_mic)
             .setContentIntent(open)
             .setOnlyAlertOnce(true)
             .addAction(Notification.Action.Builder(Icon.createWithResource(this, android.R.drawable.ic_menu_close_clear_cancel), "Stop voice", stop).build())

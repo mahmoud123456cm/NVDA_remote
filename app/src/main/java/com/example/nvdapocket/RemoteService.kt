@@ -51,12 +51,12 @@ class RemoteService : Service() {
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
         fun act(a: String, id: Int, label: String): Notification.Action {
             val pi = PendingIntent.getService(this, id, Intent(this, RemoteService::class.java).setAction(a), PendingIntent.FLAG_IMMUTABLE)
-            return Notification.Action.Builder(Icon.createWithResource(this, android.R.drawable.ic_menu_info_details), label, pi).build()
+            return Notification.Action.Builder(Icon.createWithResource(this, R.drawable.ic_stat_link), label, pi).build()
         }
         val b = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(this, "remote") else Notification.Builder(this)
         b.setContentTitle(App.name(this))
             .setContentText(text)
-            .setSmallIcon(android.R.drawable.ic_dialog_info)
+            .setSmallIcon(R.drawable.ic_stat_link)
             .setContentIntent(open)
             .setOnlyAlertOnce(true)
             .addAction(act("MUTE", 2, if (Remote.speak) "Mute" else "Unmute"))

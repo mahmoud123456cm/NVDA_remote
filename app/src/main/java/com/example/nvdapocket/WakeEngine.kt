@@ -7,7 +7,6 @@ import android.media.MediaRecorder
 import android.media.audiofx.AutomaticGainControl
 import android.os.SystemClock
 import org.json.JSONArray
-import org.json.JSONObject
 import org.vosk.LibVosk
 import org.vosk.LogLevel
 import org.vosk.Model
@@ -27,6 +26,8 @@ import java.io.IOException
  * In the command stage a third recogniser (the "command" one) is restricted to the words that can be a command, which
  * is what makes short commands reliable with the small offline models. The open one still runs next to it, and its
  * text is used for anything outside the command vocabulary ("type hello", dictation).
+ * The command vocabulary is built from the words the voice model really knows (see Lexicon and VoiceGrammar) and is
+ * ready before the microphone starts, so the first words after the wake word are never lost to a slow build.
  * While one of the app's own cues (or, if chosen, the phone's speech) is playing, the audio is thrown away so the
  * phone never hears itself.
  */
@@ -70,8 +71,6 @@ object WakeEngine {
 
     fun stop() { running = false }
 
-    private fun textOf(json: String): String = try { JSONObject(json).optString("text", "") } catch (_: Exception) { "" }
-
     private fun runLoop(app: Context, lang: String) {
         var model: Model? = null
         var gate: Recognizer? = null
@@ -82,7 +81,8 @@ object WakeEngine {
         var failure: String? = null
         try {
             LibVosk.setLogLevel(LogLevel.WARNINGS)
-            model = Model(VoiceModels.dir(app, VoiceModels.forLang(lang)).absolutePath)
+            val modelDir = VoiceModels.dir(app, VoiceModels.current(app, lang))
+            model = Model(modelDir.absolutePath)
             val full = Recognizer(model, RATE.toFloat())
             free = full
 
@@ -93,7 +93,6 @@ object WakeEngine {
             ar = rec
             try { if (AutomaticGainControl.isAvailable()) agc = AutomaticGainControl.create(rec.audioSessionId)?.also { it.enabled = true } } catch (_: Exception) {}
             if (rec.state != AudioRecord.STATE_INITIALIZED) throw IOException("the microphone could not be opened (is another app using it?)")
-            rec.startRecording()
 
             val buf = ShortArray(CHUNK)
             val ring = Ring(PRE_ROLL)
@@ -112,6 +111,18 @@ object WakeEngine {
             var cmdBroken = false
             var openAcc = ""          // text the open recogniser finished before the command recogniser did
 
+            fun loadPrefs() {
+                val p = Store.prefs(app)
+                wakeOn = p.getBoolean("wakeOn", true)
+                wake = (p.getString("wake", "computer") ?: "").trim().lowercase()
+                ignoreSelf = p.getBoolean("ignoreSelf", true)
+            }
+
+            fun checkWake() {
+                if (wakeOn && wake.isNotEmpty() && Lexicon.available && !Lexicon.phraseKnown(wake))
+                    throw IOException("the wake word \"$wake\" is not in the voice model. Choose a common word in the Voice tab")
+            }
+
             /** The restricted command recogniser, rebuilt when the wake word, language or macros change. */
             fun ensureCmd(): Recognizer? {
                 if (cmdBroken) return null
@@ -121,10 +132,14 @@ object WakeEngine {
                 try { c?.close() } catch (_: Exception) {}
                 cmd = null
                 return try {
+                    // only words the model knows: Vosk would drop the others without a word of warning
+                    val res = VoiceGrammar.build(wake, lang, Voice.macros()) { Lexicon.known(it) }
+                    VoiceEngine.setMissing(res.missingWords)
                     val json = JSONArray()
-                    for (p in Voice.grammarPhrases(wake)) json.put(p)
+                    for (p in res.phrases) json.put(p)
                     json.put("[unk]")
                     val r = Recognizer(model, RATE.toFloat(), json.toString())
+                    r.setWords(true)            // word confidences, to tell a sure match from a guess
                     cmd = r; cmdStamp = stamp; cmdWake = wake
                     r
                 } catch (e: Throwable) {
@@ -134,6 +149,14 @@ object WakeEngine {
                 }
             }
 
+            loadPrefs()
+            val lexOk = Lexicon.open(modelDir, VoiceGrammar.wantedWords(wake, lang, Voice.macros()))
+            ConnLog.add(if (lexOk) "Voice model word list read" else "Voice model word list not available, every command word is offered")
+            checkWake()
+            if (!VoiceEngine.dictation) ensureCmd()      // ready before anyone speaks
+            lastPrefs = SystemClock.uptimeMillis()
+            rec.startRecording()
+
             while (running) {
                 val n = rec.read(buf, 0, buf.size)
                 if (n < 0) throw IOException("microphone read error $n")
@@ -142,10 +165,7 @@ object WakeEngine {
 
                 if (now - lastPrefs > 1000) {          // settings can change while listening
                     lastPrefs = now
-                    val p = Store.prefs(app)
-                    wakeOn = p.getBoolean("wakeOn", true)
-                    wake = (p.getString("wake", "computer") ?: "").trim().lowercase()
-                    ignoreSelf = p.getBoolean("ignoreSelf", true)
+                    loadPrefs()
                 }
 
                 // never listen to ourselves
@@ -156,9 +176,13 @@ object WakeEngine {
                 }
                 wasDeaf = false
 
+                // settings or macros changed: rebuild the command vocabulary now, while nobody is speaking
+                if (!triggered && !VoiceEngine.dictation && !cmdBroken) ensureCmd()
+
                 val gateWanted = wakeOn && wake.isNotEmpty() && !VoiceEngine.dictation && now >= VoiceEngine.awaitUntil
                 if (gateWanted && (gate == null || gateWord != wake)) {
                     try { gate?.close() } catch (_: Exception) {}
+                    checkWake()
                     gate = Recognizer(model, RATE.toFloat(), JSONArray().put(wake).put("[unk]").toString())
                     gateWord = wake
                 }
@@ -175,8 +199,8 @@ object WakeEngine {
                     if (!inGate) { inGate = true; full.reset(); g.reset(); ring.clear() }
                     ring.push(buf, n)
                     val fin = g.acceptWaveForm(buf, n)
-                    val heard = if (fin) g.result else g.partialResult
-                    if (heard.contains(wake)) {
+                    val heard = if (fin) VoskJson.textOf(g.result) else VoskJson.partialOf(g.partialResult)
+                    if (VoskJson.hasWake(heard, wake)) {
                         triggered = true
                         triggerAt = now
                         inGate = false
@@ -184,34 +208,34 @@ object WakeEngine {
                         val pre = ring.snapshot()
                         if (full.acceptWaveForm(pre, pre.size)) full.result    // discard: it was only the lead-in
                         openAcc = ""
-                        val cr = ensureCmd()
+                        val cr = cmd
                         if (cr != null) { cr.reset(); if (cr.acceptWaveForm(pre, pre.size)) cr.result }
                         g.reset()
                     }
                 } else {
                     inGate = false
-                    val cr = if (VoiceEngine.dictation) null else ensureCmd()
+                    val cr = if (VoiceEngine.dictation) null else cmd
                     if (cr != null) {
                         // command stage: restricted recogniser decides, the open one covers free text
                         val cEnd = cr.acceptWaveForm(buf, n)
                         val fEnd = full.acceptWaveForm(buf, n)
-                        if (fEnd) openAcc = (openAcc + " " + textOf(full.result)).trim()
+                        if (fEnd) openAcc = (openAcc + " " + VoskJson.textOf(full.result)).trim()
                         if (cEnd) {
-                            val cText = textOf(cr.result).trim()
-                            if (!fEnd) openAcc = (openAcc + " " + textOf(full.finalResult)).trim()
+                            val (cText, cConf) = VoskJson.textAndConf(cr.result)
+                            if (!fEnd) openAcc = (openAcc + " " + VoskJson.textOf(full.finalResult)).trim()
                             val open = openAcc.trim()
-                            val clean = cText.replace("[unk]", " ").trim().replace(Regex("\\s+"), " ")
-                            val text = if (cText.isNotEmpty() && !cText.contains("[unk]")) cText else if (open.isNotEmpty()) open else clean
                             val gated = triggered
                             full.reset(); cr.reset(); g?.reset(); ring.clear(); triggered = false; openAcc = ""
-                            if (text.isNotEmpty()) VoiceEngine.onVoiceText(text, gated)
+                            // every reading of the sentence, best first: the command list's, the open one's, the cleaned-up one
+                            val cands = VoskJson.candidates(cText, cConf, open)
+                            if (cands.isNotEmpty()) VoiceEngine.onVoiceText(cands, gated)
                         } else if (triggered && now - triggerAt > TRIGGER_MS) {
                             full.reset(); cr.reset(); g?.reset(); ring.clear(); triggered = false; openAcc = ""
                         }
                     } else {
                         val end = full.acceptWaveForm(buf, n)
                         if (end) {
-                            val text = textOf(full.result).trim()
+                            val text = VoskJson.textOf(full.result).trim()
                             val gated = triggered
                             full.reset(); g?.reset(); ring.clear(); triggered = false
                             if (text.isNotEmpty()) VoiceEngine.onVoiceText(text, gated)

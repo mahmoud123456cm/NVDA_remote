@@ -1,4 +1,4 @@
-Pocket Link v3.3 (project NvdaPocket) - Android controller for NVDA Remote.
+Voxlink v3.7 (project NvdaPocket) - Android controller for NVDA Remote.
 The name shown on the phone is app_name in app/src/main/res/values/strings.xml. The package id stays com.example.nvdapocket so updates install over older builds.
 Build: push to GitHub (Actions builds it) or run build.ps1 / build.sh.
 The APK is signed with the key in app/nvdapocket.jks so later builds install over earlier ones.
@@ -40,3 +40,28 @@ Voice accuracy (offline engine):
   so short commands are no longer confused with similar-sounding words. Anything outside that list ("type hello", dictation) still uses open recognition.
 - If the wake-word detector heard the wake word but the full text spelled it differently, the command is no longer dropped silently.
 - Automatic gain control is switched on for the microphone when the phone offers it.
+
+New in 3.7:
+- New name: Voxlink, with a launcher icon (before, the app had none) and its own Quick Settings and notification icons.
+- Voice bug: the offline recogniser could never hear a command word that is missing from the voice model's word list, because Vosk
+  drops such words from the command list without any warning. The app now reads the model's own word list (graph/words.txt),
+  offers each command in several spoken forms (nvda / n v d a / insert, numpad / number pad, backspace / back space ...), uses only
+  the forms the model knows, and shows the words it cannot hear in the Voice tab and in the connection history.
+- The command recogniser is built before the microphone starts, so the first words after the wake word are no longer lost.
+- A sure match from the command list is tried first; a doubtful one is tried after the open recogniser's text, and no reading is thrown away.
+- Misheard words are repaired (coffee -> copy, tap -> tab, select hall -> select all). Setting: Voice tab, Misheard words (Off / Normal / Forgiving).
+- The wake word is now matched as a whole word. Before, a wake word such as "text" matched the recogniser's own JSON and fired constantly.
+  A wake word that is not in the voice model is now reported instead of silently never working.
+- Symbols by voice: slash, backslash, left/right bracket, comma, period, minus, equals, semicolon, quote, backtick, and the Shift ones:
+  parentheses, braces, colon, question mark, exclamation mark, at sign, hash, dollar sign, percent sign, caret, ampersand, asterisk,
+  underscore, pipe, tilde (was sent without Shift), double quote, less than, greater than, plus sign. French and Arabic names too.
+- Dictation: spoken punctuation (comma, period, question mark, new line, new paragraph, dot, slash, at sign, parentheses, quotes ...) with
+  correct spacing. Words with accents or Arabic letters can not be typed as key presses, so they go through the PC clipboard.
+- Optional larger English voice model (128 MB, vosk-model-en-us-0.22-lgraph). Voice tab, "Use the larger English model".
+- Voice commands for the app: connect, disconnect, status (says the connection state), mute, unmute, toggle mute, gesture mode.
+  "mute speech" and "unmute speech" now mute and unmute when said by voice (gestures and macros keep the old toggle).
+- Quick Settings tile "Voice commands" starts and stops voice. Setting: start voice automatically when you connect.
+- In-app updates: the app finds the newest GitHub release, downloads the APK itself, checks it is this app, newer, and signed with the
+  same key, and hands it to Android's installer. No browser needed. It also checks when the app opens (at most every 6 hours).
+- Starting the connection service from the background (a voice command with the app closed) no longer risks a crash.
+- "num pad 5" now means numpad 5, not the digit 5.

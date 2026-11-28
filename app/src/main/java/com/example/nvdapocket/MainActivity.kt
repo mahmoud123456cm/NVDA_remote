@@ -120,6 +120,9 @@ class MainActivity : Activity() {
         if (CrashLog.consumeCrashFlag(this)) ui.toast("The app closed unexpectedly last time. See Settings, Problems.")
         if (prefs.getBoolean("auto", false) && !Remote.active) connectTab.connectLast()
         handleIntent(intent)
+        // look for a new build once in a while, but not when the app was only opened by a tile
+        val fromTile = intent?.getBooleanExtra("connect_last", false) == true || intent?.getBooleanExtra("start_voice", false) == true
+        if (!fromTile && prefs.getBoolean("autoUpdate", true)) Updater.autoCheck(this)
     }
 
     /** With target SDK 35 Android draws apps edge to edge, so keep the content clear of the system bars and keyboard. */
@@ -156,6 +159,11 @@ class MainActivity : Activity() {
             i.removeExtra("connect_last")
             if (!Remote.active) connectTab.connectLast()
             handler.postDelayed({ moveTaskToBack(true) }, 500)
+        }
+        if (i?.getBooleanExtra("start_voice", false) == true) {
+            i.removeExtra("start_voice")
+            // the tile brought the app forward so the microphone may start; then it steps back again
+            if (voiceTab.startFromOutside()) handler.postDelayed({ moveTaskToBack(true) }, 600)
         }
     }
 

@@ -12,17 +12,30 @@ object Voice {
     private var macrosCache: List<Store.Macro> = emptyList()
     private val memo = HashMap<String, List<Act>>()
     var lang = "en"
-        set(v) { field = v; memo.clear() }
+        set(v) { field = v; memo.clear(); vocabKnown = null; vocabTargets = null }
+    /** How forgiving the matching of misheard command words is: 0 = off, 1 = normal, 2 = forgiving. */
+    @Volatile var fuzzy = 1
+    /** Set by a command that speaks its own answer, so the "done" cue is skipped. */
+    @Volatile private var quiet = false
+    fun markQuiet() { quiet = true }
+    fun takeQuiet(): Boolean { val q = quiet; quiet = false; return q }
 
     class Act(val mods: List<Pair<Int, Boolean>>, val key: Pair<Int, Boolean>?, val count: Int, val text: String? = null)
+    /** The result of reading a phrase: what to press, and the words that were not understood. */
+    class Parsed(val acts: List<Act>, val unknown: List<String>)
 
-    fun init(c: Context) { app = c.applicationContext; reload() }
-    fun reload() { app?.let { macrosCache = Store.macros(it) }; memo.clear() }
+    fun init(c: Context) {
+        app = c.applicationContext
+        fuzzy = Store.prefs(c).getInt("vfuzzy", 1).coerceIn(0, 2)
+        reload()
+    }
+    fun reload() { app?.let { macrosCache = Store.macros(it) }; memo.clear(); vocabKnown = null; vocabTargets = null }
+    fun macros(): List<Store.Macro> = macrosCache
 
     // ---------------- vocabulary ----------------
-    private val numWords = mapOf("zero" to 0, "one" to 1, "two" to 2, "three" to 3, "four" to 4, "five" to 5,
+    internal val numWords = mapOf("zero" to 0, "one" to 1, "two" to 2, "three" to 3, "four" to 4, "five" to 5,
         "six" to 6, "seven" to 7, "eight" to 8, "nine" to 9, "ten" to 10, "eleven" to 11, "twelve" to 12)
-    private val homoWords = mapOf("to" to 2, "too" to 2, "for" to 4)
+    internal val homoWords = mapOf("to" to 2, "too" to 2, "for" to 4)
 
     private fun buildKeyWords(): Map<String, Pair<Int, Boolean>> {
         val m = HashMap<String, Pair<Int, Boolean>>()
@@ -53,7 +66,7 @@ object Voice {
         k(0xBC, false, "comma")
         k(0xBE, false, "period", "dot")
         k(0xBF, false, "slash")
-        k(0xC0, false, "backtick", "grave", "tilde")
+        k(0xC0, false, "backtick", "grave")
         val dw = listOf("zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine")
         for (d in 0..9) { m["numpad$d"] = Pair(0x60 + d, false); m["numpad" + dw[d]] = Pair(0x60 + d, false) }
         k(0x6B, false, "numpadplus", "numpadadd")
@@ -64,22 +77,22 @@ object Voice {
         k(0x0D, true, "numpadenter")
         return m
     }
-    private val keyWords = buildKeyWords()
+    internal val keyWords = buildKeyWords()
 
-    private val modWords = mapOf(
+    internal val modWords = mapOf(
         "control" to Pair(0x11, false), "ctrl" to Pair(0x11, false), "alt" to Pair(0x12, false),
         "shift" to Pair(0x10, false),
         "insert" to Pair(0x2D, true), "nvda" to Pair(0x2D, true), "nvidia" to Pair(0x2D, true),
         "invidia" to Pair(0x2D, true), "envy" to Pair(0x2D, true),
         "windows" to Pair(0x5B, true), "window" to Pair(0x5B, true), "win" to Pair(0x5B, true))
 
-    private val nato = mapOf("alpha" to 'a', "bravo" to 'b', "charlie" to 'c', "delta" to 'd', "echo" to 'e',
+    internal val nato = mapOf("alpha" to 'a', "bravo" to 'b', "charlie" to 'c', "delta" to 'd', "echo" to 'e',
         "foxtrot" to 'f', "golf" to 'g', "hotel" to 'h', "india" to 'i', "juliet" to 'j', "kilo" to 'k',
         "lima" to 'l', "mike" to 'm', "november" to 'n', "oscar" to 'o', "papa" to 'p', "quebec" to 'q',
         "romeo" to 'r', "sierra" to 's', "tango" to 't', "uniform" to 'u', "victor" to 'v', "whiskey" to 'w',
         "xray" to 'x', "yankee" to 'y', "zulu" to 'z')
 
-    private val letterAlias = mapOf(
+    internal val letterAlias = mapOf(
         "be" to 'b', "bee" to 'b', "see" to 'c', "sea" to 'c', "dee" to 'd', "ee" to 'e', "eff" to 'f', "ef" to 'f',
         "gee" to 'g', "aitch" to 'h', "eye" to 'i', "jay" to 'j', "kay" to 'k', "el" to 'l', "em" to 'm',
         "en" to 'n', "in" to 'n', "and" to 'n', "an" to 'n', "oh" to 'o', "owe" to 'o', "pee" to 'p', "pea" to 'p',
@@ -91,9 +104,10 @@ object Voice {
         "num lock" to "numlock", "scroll lock" to "scrolllock", "print screen" to "printscreen",
         "forward slash" to "slash", "back slash" to "backslash", "open bracket" to "openbracket",
         "left bracket" to "openbracket", "close bracket" to "closebracket", "right bracket" to "closebracket",
-        "windows key" to "windows", "context menu" to "menu", "double u" to "w", "n v d a" to "nvda")
+        "windows key" to "windows", "context menu" to "menu", "double u" to "w", "n v d a" to "nvda",
+        "num pad" to "numpad", "number pad" to "numpad", "key pad" to "numpad", "keypad" to "numpad")
 
-    private val macroList = listOf(
+    internal val macroList = listOf(
         "select all" to "control a", "copy" to "control c", "cut" to "control x", "paste" to "control v",
         "undo" to "control z", "redo" to "control y", "save" to "control s", "find" to "control f",
         "new tab" to "control t", "close tab" to "control w", "close window" to "alt f4",
@@ -109,7 +123,16 @@ object Voice {
     ).sortedByDescending { it.first.length }
     private val macroRegex = macroList.map { Regex("\\b" + Regex.escape(it.first) + "\\b") to " ${it.second} " }
 
-    private val fr = listOf(
+    private val frApp = listOf(
+        "se connecter" to "connect", "connecter" to "connect", "reconnecter" to "reconnect",
+        "déconnecter" to "disconnect", "deconnecter" to "disconnect", "déconnexion" to "disconnect",
+        "état" to "status", "etat" to "status", "statut" to "status", "muet" to "mute",
+        "activer le son" to "unmute", "mode gestes" to "gesture mode")
+    private val arApp = listOf(
+        "اتصل" to "connect", "اتصال" to "connect", "قطع الاتصال" to "disconnect", "الحالة" to "status",
+        "كتم" to "mute", "إلغاء الكتم" to "unmute", "وضع الإيماءات" to "gesture mode")
+
+    internal val fr = (listOf(
         "retour arrière" to "backspace", "retour arriere" to "backspace", "échappement" to "escape",
         "echappement" to "escape", "échap" to "escape", "echap" to "escape", "entrée" to "enter", "entree" to "enter",
         "espace" to "space", "supprimer" to "delete", "effacer" to "backspace", "haut" to "up", "bas" to "down",
@@ -123,9 +146,9 @@ object Voice {
         "changer de fenêtre" to "switch window", "menu démarrer" to "start menu", "bureau" to "show desktop",
         "tout lire" to "say all", "lire la ligne" to "read line", "lire le titre" to "read title",
         "un" to "1", "deux" to "2", "trois" to "3", "quatre" to "4", "cinq" to "5", "six" to "6", "sept" to "7",
-        "huit" to "8", "neuf" to "9", "dix" to "10", "fois" to "", "touche" to "").sortedByDescending { it.first.length }
+        "huit" to "8", "neuf" to "9", "dix" to "10", "fois" to "", "touche" to "") + Symbols.frNames + frApp).sortedByDescending { it.first.length }
 
-    private val ar = listOf(
+    internal val ar = listOf(
         "إدخال" to "enter", "ادخال" to "enter", "انتر" to "enter", "مسافة" to "space", "حذف" to "delete",
         "مسح" to "backspace", "أعلى" to "up", "اعلى" to "up", "فوق" to "up", "أسفل" to "down", "اسفل" to "down",
         "تحت" to "down", "يسار" to "left", "يمين" to "right", "بداية" to "home", "نهاية" to "end", "تاب" to "tab",
@@ -134,7 +157,7 @@ object Voice {
         "تراجع" to "undo", "حفظ" to "save", "تحديد الكل" to "select all", "بحث" to "find",
         "قراءة الكل" to "say all", "قراءة السطر" to "read line", "ان في دي ايه" to "nvda", "إن في دي إيه" to "nvda",
         "واحد" to "1", "اثنان" to "2", "اثنين" to "2", "ثلاثة" to "3", "أربعة" to "4", "خمسة" to "5"
-    ).sortedByDescending { it.first.length }
+    ).plus(Symbols.arNames).plus(arApp).sortedByDescending { it.first.length }
 
     private fun translate(s: String): String {
         val list = when (lang) { "fr" -> fr; "ar" -> ar; else -> return s }
@@ -150,85 +173,77 @@ object Voice {
 
 
     // ---------------- vocabulary for the offline recogniser ----------------
-    /** Changes whenever the custom macros change, so the offline recogniser knows to rebuild its vocabulary. */
+    /** Changes whenever the custom macros or the language change, so the offline recogniser rebuilds its vocabulary. */
     fun grammarStamp(): Int = lang.hashCode() * 31 + macrosCache.joinToString("|") { it.name + "=" + it.phrase }.hashCode()
 
-    /**
-     * Everything that can be said as a command, in the voice language. The offline recogniser is restricted to this
-     * vocabulary, so "copy" can no longer be heard as "coffee". Free text ("type ...") and dictation are not in it:
-     * they fall back to the open recogniser.
-     */
-    fun grammarPhrases(wake: String): List<String> {
-        val out = LinkedHashSet<String>()
-        fun add(s: String) { val t = s.trim().lowercase(); if (t.isNotEmpty()) out.add(t) }
-        if (wake.isNotBlank()) add(wake)
-        for (m in macrosCache) { add(m.name); m.phrases().forEach { add(it) } }
-        builtinPhrases().forEach { add(it) }
-        val mods = ArrayList<String>(); val keys = ArrayList<String>()
-        fun addAll(map: List<Pair<String, String>>) {
-            for ((spoken, meaning) in map) {
-                val first = meaning.trim().split(' ').firstOrNull().orEmpty()
-                when {
-                    meaning.isBlank() -> add(spoken)                           // filler like "fois" / "touche"
-                    meaning.contains(' ') -> add(spoken)                       // a whole command ("select all")
-                    modWords.containsKey(first) -> { mods.add(spoken); add(spoken) }
-                    else -> { keys.add(spoken); add(spoken) }
-                }
-            }
-        }
-        when (lang) {
-            "fr" -> addAll(fr)
-            "ar" -> addAll(ar)
-            else -> {
-                macroList.forEach { add(it.first) }
-                modWords.keys.filter { it != "nvidia" && it != "invidia" && it != "envy" && it != "window" }.forEach { mods.add(it); add(it) }
-                keys.addAll(listOf("enter", "tab", "escape", "space", "backspace", "delete", "up", "down", "left", "right",
-                    "home", "end", "page up", "page down", "caps lock", "menu", "print screen", "numpad plus", "numpad minus"))
-                keys.addAll(nato.keys); keys.addAll(numWords.keys.filter { it != "eleven" && it != "twelve" })
-                for (n in 1..12) keys.add("f " + (numWords.entries.firstOrNull { it.value == n }?.key ?: n.toString()))
-                for (c in 'a'..'z') keys.add(c.toString())
-                keys.forEach { add(it) }
-                for (n in listOf("two", "three", "four", "five", "six", "seven", "eight", "nine", "ten")) {   // "down three times"
-                    for (k in listOf("up", "down", "left", "right", "tab", "enter", "backspace", "delete", "page up", "page down")) {
-                        add("$k $n"); add("$k $n times")
-                    }
-                }
-                add("nvda"); add("stop listening"); add("start dictation")
-            }
-        }
-        val m1 = mods.distinct().take(8)
-        val k1 = keys.distinct()
-        for (m in m1) for (k in k1) add("$m $k")
-        val m2 = m1.filter { it in setOf("control", "alt", "shift", "windows", "contrôle", "majuscule", "تحكم", "شيفت", "ويندوز") }
-        for (a in m2) for (b in m2) if (a != b) for (k in k1) add("$a $b $k")
-        return out.toList()
+    /** Built-in commands that run the app itself (not keys on the PC). */
+    internal val appCommandPhrases = listOf("connect", "reconnect", "disconnect", "status", "connection status",
+        "mute", "unmute", "gesture mode", "start gesture mode")
+
+    private val skipWords = setOf("press", "hit", "key", "the", "times", "time", "then", "letter", "number", "please", "now")
+
+    @Volatile private var vocabKnown: Set<String>? = null
+    @Volatile private var vocabTargets: List<String>? = null
+
+    private fun wordsOf(vararg phrases: Collection<String>): List<String> =
+        phrases.flatMap { it }.flatMap { it.lowercase().split(' ') }.filter { it.isNotEmpty() }
+
+    /** Every word the parser understands. Words in here are never "repaired". */
+    private fun knownWords(): Set<String> {
+        vocabKnown?.let { return it }
+        val customs = macrosCache.flatMap { listOf(it.name) + it.phrases() }
+        val k = HashSet<String>()
+        k.addAll(keyWords.keys); k.addAll(modWords.keys); k.addAll(nato.keys); k.addAll(numWords.keys)
+        k.addAll(homoWords.keys); k.addAll(letterAlias.keys); k.addAll(skipWords)
+        k.addAll(wordsOf(macroList.map { it.first }, norm.map { it.first }, appCommandPhrases, Symbols.allNames, customs))
+        k.addAll(listOf("f", "arrow", "plus", "type", "write", "dictate", "text"))
+        vocabKnown = k
+        return k
+    }
+
+    /** The command words a misheard word may be turned into. */
+    private fun targetWords(): List<String> {
+        vocabTargets?.let { return it }
+        val customs = macrosCache.flatMap { listOf(it.name) + it.phrases() }
+        val t = LinkedHashSet<String>()
+        t.addAll(keyWords.keys); t.addAll(modWords.keys); t.addAll(nato.keys); t.addAll(numWords.keys)
+        t.addAll(wordsOf(macroList.map { it.first }, appCommandPhrases, Symbols.allNames.filter { !it.contains(' ') }, customs))
+        t.removeAll(skipWords); t.removeAll(letterAlias.keys); t.removeAll(homoWords.keys)
+        val l = t.filter { it.length >= 3 }
+        vocabTargets = l
+        return l
     }
 
     // ---------------- parsing ----------------
     fun parse(raw: String, fromVoice: Boolean): List<Act> {
         if (!fromVoice) memo[raw]?.let { return it }
-        val r = doParse(raw, fromVoice)
+        val r = parseEx(raw, fromVoice).acts
         if (!fromVoice) memo[raw] = r
         return r
     }
 
-    private fun doParse(raw: String, fromVoice: Boolean): List<Act> {
+    private val typePrefixes = listOf("type ", "write ", "dictate ", "text ", "tape ", "écris ", "اكتب ")
+    private fun isTypeText(low: String) = typePrefixes.any { low.startsWith(it) }
+
+    /** Reads a phrase into key presses and also reports which words it could not make sense of. */
+    fun parseEx(raw: String, fromVoice: Boolean): Parsed {
         var s = raw.lowercase().trim()
-        for (p in listOf("type ", "write ", "dictate ", "text ", "tape ", "écris ", "اكتب ")) {
-            if (s.startsWith(p)) return listOf(Act(emptyList(), null, 1, raw.trim().substring(p.length)))
+        for (p in typePrefixes) {
+            if (s.startsWith(p)) return Parsed(listOf(Act(emptyList(), null, 1, raw.trim().substring(p.length))), emptyList())
         }
         if (fromVoice) s = translate(s)
-        s = " $s "
+        s = " $s ".replace(" n v d a ", " nvda ")
         for ((rx, v) in macroRegex) s = rx.replace(s) { v }
         s = s.replace("+", " ").replace(",", " ").replace(".", " ").replace("-", " ")
         for ((a, b) in norm) s = s.replace(a, b)
         s = Regex("numpad\\s+(\\w+)").replace(s) { "numpad" + it.groupValues[1] }
+        s = Symbols.tokenize(s)
         s = Regex("\\bplus\\b").replace(s, " ")
         s = s.replace("arrow", " ")
-        val skip = setOf("press", "hit", "key", "the", "times", "time", "then", "letter", "number")
-        val toks = s.trim().split(Regex("\\s+")).filter { it.isNotEmpty() && it !in skip }
+        val toks = s.trim().split(Regex("\\s+")).filter { it.isNotEmpty() && it !in skipWords }
 
         val acts = mutableListOf<Act>()
+        val unknown = mutableListOf<String>()
         val mods = mutableListOf<Pair<Int, Boolean>>()
         var i = 0
         while (i < toks.size) {
@@ -237,9 +252,12 @@ object Voice {
             if (m != null) { mods.add(m); i++; continue }
             var k: Pair<Int, Boolean>? = null
             var consumed = 1
+            val sym = if (t.startsWith("§")) Symbols.byId(t.substring(1).toIntOrNull() ?: -1) else null
             val fm = Regex("^f(\\d{1,2})$").find(t)
             val fnum = if (t == "f" && i + 1 < toks.size) numOf(toks[i + 1], false) else null
-            if (fm != null && fm.groupValues[1].toInt() in 1..12) {
+            if (sym != null) {
+                k = Pair(sym.vk, false)
+            } else if (fm != null && fm.groupValues[1].toInt() in 1..12) {
                 k = Pair(0x70 + fm.groupValues[1].toInt() - 1, false)
             } else if (fnum != null && fnum in 1..12) {
                 k = Pair(0x70 + fnum - 1, false); consumed = 2
@@ -250,7 +268,7 @@ object Voice {
             if (k == null) { val c = nato[t]; if (c != null) k = Pair(c.uppercaseChar().code, false) }
             if (k == null) { val n = numOf(t, false); if (n != null && n in 0..9) k = Pair(0x30 + n, false) }
             if (k == null && mods.isNotEmpty()) { val c = letterAlias[t]; if (c != null) k = Pair(c.uppercaseChar().code, false) }
-            if (k == null) { i++; continue }
+            if (k == null) { unknown.add(t); i++; continue }
             val kk: Pair<Int, Boolean> = k
             i += consumed
             var count = 1
@@ -258,11 +276,14 @@ object Voice {
                 val n = numOf(toks[i], true)
                 if (n != null && n in 1..50) { count = n; i++ }
             }
-            acts.add(Act(mods.toList(), kk, count))
+            // a symbol such as ( or ? is typed with Shift
+            val needShift = sym != null && sym.shift && mods.none { it.first == 0x10 }
+            val actMods = if (needShift) mods + Pair(0x10, false) else mods.toList()
+            acts.add(Act(actMods, kk, count))
             mods.clear()
         }
         if (mods.isNotEmpty()) acts.add(Act(mods.toList(), null, 1))
-        return acts
+        return Parsed(acts, unknown)
     }
 
     fun execute(acts: List<Act>) {
@@ -275,21 +296,62 @@ object Voice {
         }
     }
 
-    /** Runs a phrase: custom macro first, then built-in commands. Returns false when nothing was understood. */
+    /** The built-in commands that are not key presses, or null when the text is none of them. */
+    private fun builtin(t: String, fromVoice: Boolean): (() -> Boolean)? {
+        val c = app
+        return when (t) {
+            "push clipboard", "send clipboard" -> { { if (c == null) false else { Remote.pushClipboard(c); true } } }
+            "get clipboard", "get pc clipboard", "pull clipboard" -> { { Remote.fetchPcClipboard(false); true } }
+            "get selection", "copy selection" -> { { Remote.fetchPcClipboard(true); true } }
+            "last clipboard", "copy last clipboard" -> { { Remote.recopyLastPcClip(); true } }
+            "toggle mute" -> { { Remote.toggleMute(); true } }
+            // by voice these say what they mean; from a gesture or macro "mute speech" keeps toggling, as it always did
+            "mute speech" -> { { if (fromVoice) Remote.setMuted(true) else Remote.toggleMute(); true } }
+            "unmute speech" -> { { if (fromVoice) Remote.setMuted(false) else Remote.toggleMute(); true } }
+            "mute" -> { { Remote.setMuted(true); true } }
+            "unmute" -> { { Remote.setMuted(false); true } }
+            "send sas", "control alt delete", "ctrl alt delete" -> { { Remote.sendJson(JSONObject().put("type", "send_SAS")); true } }
+            "connect", "reconnect" -> { { if (c == null) false else AppCommands.connect(c) } }
+            "disconnect" -> { { if (c == null) false else AppCommands.disconnect(c) } }
+            "status", "connection status" -> { { if (c == null) false else { if (fromVoice) markQuiet(); AppCommands.status(c) } } }
+            "gesture mode", "start gesture mode" -> { { if (c == null) false else AppCommands.gestureMode(c) } }
+            else -> null
+        }
+    }
+
+    /** How many words of this phrase are not understood (0 = fully understood, or nothing to repair). */
+    private fun unknownCount(low: String): Int {
+        if (macrosCache.any { it.matches(low) }) return 0
+        if (isTypeText(low)) return 0
+        if (builtin(translate(low).trim().replace(Regex("\\s+"), " "), true) != null) return 0
+        return parseEx(low, true).unknown.size
+    }
+
+    /**
+     * Runs a phrase: custom macro first, then built-in commands. Returns false when nothing was understood.
+     * A spoken phrase with words the parser does not know first gets a repair attempt (coffee becomes copy).
+     */
     fun run(raw: String, fromVoice: Boolean): Boolean {
+        val low = raw.trim().lowercase()
+        if (low.isEmpty()) return false
+        if (fromVoice && fuzzy > 0 && lang == "en") {
+            val before = unknownCount(low)
+            if (before > 0) {
+                val fixed = Fuzzy.repairText(low, knownWords(), targetWords(), fuzzy)
+                if (fixed != null && unknownCount(fixed) < before) return runExact(fixed, true)
+            }
+        }
+        return runExact(raw, fromVoice)
+    }
+
+    private fun runExact(raw: String, fromVoice: Boolean): Boolean {
         val low = raw.trim().lowercase()
         if (low.isEmpty()) return false
         for (m in macrosCache) {
             if (m.matches(low)) { runMacro(m); return true }
         }
-        when (low) {
-            "push clipboard", "send clipboard" -> { val c = app ?: return false; Remote.pushClipboard(c); return true }
-            "get clipboard", "get pc clipboard", "pull clipboard" -> { Remote.fetchPcClipboard(false); return true }
-            "get selection", "copy selection" -> { Remote.fetchPcClipboard(true); return true }
-            "last clipboard", "copy last clipboard" -> { Remote.recopyLastPcClip(); return true }
-            "toggle mute", "mute speech", "unmute speech" -> { Remote.toggleMute(); return true }
-            "send sas", "control alt delete", "ctrl alt delete" -> { Remote.sendJson(JSONObject().put("type", "send_SAS")); return true }
-        }
+        val t = if (fromVoice) translate(low).trim().replace(Regex("\\s+"), " ") else low
+        builtin(t, fromVoice)?.let { return it() }
         val acts = parse(raw, fromVoice)
         if (acts.isEmpty()) return false
         execute(acts)
@@ -330,6 +392,7 @@ object Voice {
             "get selection", "copy selection", "last clipboard", "copy last clipboard", "toggle mute", "mute speech",
             "unmute speech", "send sas", "control alt delete", "ctrl alt delete", "start dictation", "stop dictation",
             "stop listening"))
+        s.addAll(appCommandPhrases)
         return s
     }
 

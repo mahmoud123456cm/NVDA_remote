@@ -23,7 +23,7 @@ android {
         minSdk = 24
         targetSdk = 35
         versionCode = (project.findProperty("verCode") as String?)?.toIntOrNull() ?: 1
-        versionName = "3.6"
+        versionName = "3.7"
         // the offline speech engine ships native code; keep to the phone architectures that matter
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
     }
