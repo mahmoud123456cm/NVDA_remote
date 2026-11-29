@@ -120,9 +120,14 @@ class MainActivity : Activity() {
         if (CrashLog.consumeCrashFlag(this)) ui.toast("The app closed unexpectedly last time. See Settings, Problems.")
         if (prefs.getBoolean("auto", false) && !Remote.active) connectTab.connectLast()
         handleIntent(intent)
-        // look for a new build once in a while, but not when the app was only opened by a tile
         val fromTile = intent?.getBooleanExtra("connect_last", false) == true || intent?.getBooleanExtra("start_voice", false) == true
-        if (!fromTile && prefs.getBoolean("autoUpdate", true)) Updater.autoCheck(this)
+        if (!fromTile && Welcome.shouldShow(this)) {
+            // first run: ask how voice commands should listen (the update check waits until this has been answered)
+            startActivity(Intent(this, WelcomeActivity::class.java))
+        } else if (!fromTile && prefs.getBoolean("autoUpdate", true)) {
+            // look for a new build once in a while, but not when the app was only opened by a tile
+            Updater.autoCheck(this)
+        }
     }
 
     /** With target SDK 35 Android draws apps edge to edge, so keep the content clear of the system bars and keyboard. */
@@ -169,6 +174,12 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        if (prefs.getBoolean("welcomeRefresh", false)) {
+            // the welcome screen changed the voice language or engine: rebuild the screens so they show it
+            prefs.edit().remove("welcomeRefresh").apply()
+            recreate()
+            return
+        }
         Remote.statusListener = { s -> status.text = s; updateUi() }
         status.text = Remote.lastStatus
         updateUi()

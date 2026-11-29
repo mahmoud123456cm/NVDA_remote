@@ -26,5 +26,6 @@ class App : Application() {
         Remote.ttsPitch = p.getFloat("pitch", 1f)
         Remote.applyTts()
         VoiceEngine.init(this)
+        Thread { VoiceModels.removeRetired(this) }.start()
     }
 }

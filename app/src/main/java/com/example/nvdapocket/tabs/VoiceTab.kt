@@ -34,9 +34,7 @@ class VoiceTab(act: MainActivity, ui: Ui) : Tab(act, ui) {
     private lateinit var modelNote: TextView
     private lateinit var modelBtn: Button
     private lateinit var modelDel: Button
-    private lateinit var largeBox: CheckBox
     private lateinit var missingNote: TextView
-    private var syncing = false
     private val wakeDefaults = mapOf("en" to "computer", "fr" to "ordinateur", "ar" to "كمبيوتر")
 
     override fun build(p: LinearLayout) {
@@ -85,15 +83,9 @@ class VoiceTab(act: MainActivity, ui: Ui) : Tab(act, ui) {
         modelNote = TextView(act)
         modelBtn = ui.button("") { confirmDownload() }
         modelDel = ui.button("Delete the voice model") {
-            VoiceModels.delete(act, VoiceModels.preferred(act, Voice.lang)); refreshModel(); restartVoice()
-        }
-        largeBox = ui.check("Use the larger English model (128 MB download, a little more accurate, needs more memory)", false)
-        largeBox.setOnCheckedChangeListener { _, c ->
-            if (syncing) return@setOnCheckedChangeListener
-            VoiceModels.setPreferLarge(act, Voice.lang, c); refreshModel(); restartVoice()
+            VoiceModels.delete(act, Voice.lang); refreshModel(); restartVoice()
         }
         p.addView(modelNote)
-        p.addView(largeBox)
         p.addView(ui.row(modelBtn, modelDel))
         missingNote = TextView(act)
         p.addView(missingNote)
@@ -204,17 +196,11 @@ class VoiceTab(act: MainActivity, ui: Ui) : Tab(act, ui) {
 
     private fun refreshModel() {
         if (!::modelNote.isInitialized) return
-        val info = VoiceModels.preferred(act, Voice.lang)
-        val ok = VoiceModels.isInstalled(act, info)
-        val other = VoiceModels.installed(act, Voice.lang)
-        modelNote.text = "Voice model for ${info.label}: " + (if (ok) "installed." else
-            "not installed (about ${info.mb} MB). " + (if (other) "The other installed model is used until then." else "Silent listening needs it; until then the Android recognizer is used."))
+        val info = VoiceModels.forLang(Voice.lang)
+        val ok = VoiceModels.installed(act, Voice.lang)
+        modelNote.text = "Voice model for ${info.label}: " + (if (ok) "installed." else "not installed (about ${info.mb} MB). Silent listening needs it; until then the Android recognizer is used.")
         modelBtn.text = if (ok) "Download again" else "Download the voice model"
         modelDel.isEnabled = ok
-        syncing = true
-        largeBox.visibility = if (VoiceModels.variants(Voice.lang).size > 1) View.VISIBLE else View.GONE
-        largeBox.isChecked = info.large
-        syncing = false
         val mw = VoiceEngine.missingWords
         missingNote.text = if (mw.isEmpty()) "" else
             "These command words are not in the voice model, so they cannot be heard: ${mw.joinToString(", ")}. " +
@@ -222,7 +208,7 @@ class VoiceTab(act: MainActivity, ui: Ui) : Tab(act, ui) {
     }
 
     private fun confirmDownload() {
-        val info = VoiceModels.preferred(act, Voice.lang)
+        val info = VoiceModels.forLang(Voice.lang)
         AlertDialog.Builder(act).setTitle("Download voice model")
             .setMessage("${info.label}, about ${info.mb} MB, from alphacephei.com. Use Wi-Fi if you can. It is stored on this phone and recognition then works offline.")
             .setPositiveButton("Download") { _, _ -> runDownload(info) }

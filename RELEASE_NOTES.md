@@ -1,8 +1,5 @@
-Voxlink 3.7
+Voxlink 3.8
 
-- New name and app icon.
-- Voice: command words missing from the voice model are no longer silently lost; misheard words are repaired; the wake word bug is fixed.
-- Say symbols: slash, backslash, left bracket, question mark, and more. Spoken punctuation in dictation.
-- Voice commands for the app: connect, disconnect, status, mute, unmute, gesture mode.
-- Quick Settings tile for voice, optional automatic voice start when you connect, optional larger English voice model.
-- The app now updates itself from inside the app.
+- New first-run welcome screen: download the offline voice model or use the online recognizer.
+- Removed the larger English voice model (too slow). Its files are deleted to free space.
+- Includes everything from 3.7: voice fixes, symbols by voice, spoken punctuation, voice tile, in-app updates.

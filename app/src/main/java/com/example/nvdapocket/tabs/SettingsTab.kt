@@ -20,6 +20,7 @@ import com.example.nvdapocket.VolKeys
 import com.example.nvdapocket.MainActivity
 import com.example.nvdapocket.Remote
 import com.example.nvdapocket.Updater
+import com.example.nvdapocket.WelcomeActivity
 import com.example.nvdapocket.ui.Ui
 
 class SettingsTab(act: MainActivity, ui: Ui) : Tab(act, ui) {
@@ -116,6 +117,10 @@ class SettingsTab(act: MainActivity, ui: Ui) : Tab(act, ui) {
         p.addView(autoUpd)
         p.addView(ui.note("A new build is downloaded by the app itself and installed by Android after you confirm. The first time, Android asks you to allow installing from this app."))
         p.addView(ui.note("Quick tile: swipe down the Android quick settings, edit tiles, and add \"${App.name(act)}\" for one-tap connect."))
+
+        p.addView(ui.label("Welcome screen"))
+        p.addView(ui.note("The first-run screen where you choose between the offline voice model and the online recognizer."))
+        p.addView(ui.button("Show the welcome screen") { act.startActivity(android.content.Intent(act, WelcomeActivity::class.java)) })
 
         p.addView(ui.label("Problems"))
         p.addView(ui.note("If the app crashes or hits an error, it is written to a log on this phone. You can read it or send it to the developer."))

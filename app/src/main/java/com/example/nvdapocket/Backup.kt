@@ -14,7 +14,7 @@ object Backup {
     private const val FORMAT = "pocketlink-backup"
     private const val VERSION = 1
 
-    private val boolKeys = listOf("auto", "ping", "shake", "volkeys", "cues", "cueCmd", "vib", "wakeOn", "clipIn", "taps", "gmBlack", "ignoreSelf", "voiceAuto", "dictPunct", "autoUpdate", "vlarge_en")
+    private val boolKeys = listOf("auto", "ping", "shake", "volkeys", "cues", "cueCmd", "vib", "wakeOn", "clipIn", "taps", "gmBlack", "ignoreSelf", "voiceAuto", "dictPunct", "autoUpdate")
     private val floatKeys = mapOf("rate" to (0.5f..2.0f), "pitch" to (0.5f..2.0f))
     private val intKeys = mapOf("dist" to (0..160), "vfuzzy" to (0..2))
     private val stringKeys = mapOf(

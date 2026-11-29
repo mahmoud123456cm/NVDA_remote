@@ -81,7 +81,7 @@ object WakeEngine {
         var failure: String? = null
         try {
             LibVosk.setLogLevel(LogLevel.WARNINGS)
-            val modelDir = VoiceModels.dir(app, VoiceModels.current(app, lang))
+            val modelDir = VoiceModels.dir(app, VoiceModels.forLang(lang))
             model = Model(modelDir.absolutePath)
             val full = Recognizer(model, RATE.toFloat())
             free = full

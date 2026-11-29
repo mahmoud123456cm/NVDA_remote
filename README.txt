@@ -1,4 +1,4 @@
-Voxlink v3.7 (project NvdaPocket) - Android controller for NVDA Remote.
+Voxlink v3.8 (project NvdaPocket) - Android controller for NVDA Remote.
 The name shown on the phone is app_name in app/src/main/res/values/strings.xml. The package id stays com.example.nvdapocket so updates install over older builds.
 Build: push to GitHub (Actions builds it) or run build.ps1 / build.sh.
 The APK is signed with the key in app/nvdapocket.jks so later builds install over earlier ones.
@@ -57,7 +57,7 @@ New in 3.7:
   underscore, pipe, tilde (was sent without Shift), double quote, less than, greater than, plus sign. French and Arabic names too.
 - Dictation: spoken punctuation (comma, period, question mark, new line, new paragraph, dot, slash, at sign, parentheses, quotes ...) with
   correct spacing. Words with accents or Arabic letters can not be typed as key presses, so they go through the PC clipboard.
-- Optional larger English voice model (128 MB, vosk-model-en-us-0.22-lgraph). Voice tab, "Use the larger English model".
+- (An optional larger English voice model was added here and removed again in 3.8, see below.)
 - Voice commands for the app: connect, disconnect, status (says the connection state), mute, unmute, toggle mute, gesture mode.
   "mute speech" and "unmute speech" now mute and unmute when said by voice (gestures and macros keep the old toggle).
 - Quick Settings tile "Voice commands" starts and stops voice. Setting: start voice automatically when you connect.
@@ -65,3 +65,9 @@ New in 3.7:
   same key, and hands it to Android's installer. No browser needed. It also checks when the app opens (at most every 6 hours).
 - Starting the connection service from the background (a voice command with the app closed) no longer risks a crash.
 - "num pad 5" now means numpad 5, not the digit 5.
+
+New in 3.8:
+- The larger English voice model is gone: it was too slow on phones. Its files are deleted from the phone at the next start to free the space.
+- Welcome screen on first run: choose between downloading the offline voice model (shows the size for the chosen language) or using the
+  online Android recognizer, or decide later. People who already have a voice model or picked an engine are not asked.
+  It can be opened again from Settings, Welcome screen.
