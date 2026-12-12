@@ -69,7 +69,7 @@ object VoiceEngine {
                 if (Build.VERSION.SDK_INT >= 26) c.startForegroundService(i) else c.startService(i)
             } catch (e: Exception) { CrashLog.log("voice service", e) }
             setStatus(if (dictation) "Voice: dictation on (say stop dictation to end)" else "Voice: starting...")
-            if (silentPref(c) && !silentActive) setStatus("Voice: no offline voice model yet, using the Android recognizer. Download one in the Voice tab for silent listening.")
+            if (silentPref(c) && !silentActive) setStatus("Voice: no offline voice model yet, using the Android recognizer. Download one in the Voice tab, Engine page, for silent listening.")
             Cue.play(firstCue) { listenSoon(100) }
         }
     }

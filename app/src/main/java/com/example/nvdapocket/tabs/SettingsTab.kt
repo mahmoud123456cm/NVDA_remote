@@ -25,6 +25,7 @@ import com.example.nvdapocket.ui.Ui
 
 class SettingsTab(act: MainActivity, ui: Ui) : Tab(act, ui) {
     override val title = "Settings"
+    override val pages = listOf("Speech", "Cues", "General", "Backup", "Help")
 
     private lateinit var speakBox: CheckBox
     private lateinit var engineBtn: Button
@@ -35,9 +36,20 @@ class SettingsTab(act: MainActivity, ui: Ui) : Tab(act, ui) {
     fun volumeKeysOn() = VolKeys.on(act)
     fun syncSpeak() { if (::speakBox.isInitialized && speakBox.isChecked != Remote.speak) speakBox.isChecked = Remote.speak }
 
-    override fun build(p: LinearLayout) {
+    private val support = SupportTab(act, ui)
+
+    override fun buildPage(i: Int, p: LinearLayout) {
+        when (i) {
+            0 -> speechPage(p)
+            1 -> cuesPage(p)
+            2 -> generalPage(p)
+            3 -> backupPage(p)
+            else -> helpPage(p)
+        }
+    }
+
+    private fun speechPage(p: LinearLayout) {
         val prefs = act.prefs
-        p.addView(ui.label("Speech from the PC"))
         speakBox = ui.check("Speak remote speech on this phone", Remote.speak)
         speakBox.setOnCheckedChangeListener { _, c -> if (c != Remote.speak) Remote.applySpeak(c); act.updateUi() }
         p.addView(speakBox)
@@ -59,6 +71,31 @@ class SettingsTab(act: MainActivity, ui: Ui) : Tab(act, ui) {
         shake.setOnCheckedChangeListener { _, c -> prefs.edit().putBoolean("shake", c).apply() }
         p.addView(shake)
 
+    }
+
+    private fun cuesPage(p: LinearLayout) {
+        val cuesBox = ui.check("Play voice cues (connected, PC joined or left, clipboard, command understood or not)", Cue.enabled)
+        cuesBox.setOnCheckedChangeListener { _, c -> Cue.setEnabled(act, c) }
+        p.addView(cuesBox)
+        p.addView(ui.label("Cue style"))
+        val styles = listOf("Sound and voice" to "both", "Voice only" to "voice", "Sound only (quickest)" to "sound")
+        val styleSpinner = Spinner(act)
+        styleSpinner.adapter = ArrayAdapter<String>(act, android.R.layout.simple_spinner_dropdown_item, styles.map { it.first })
+        styleSpinner.setSelection(maxOf(0, styles.indexOfFirst { it.second == Cue.style }))
+        styleSpinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: AdapterView<*>?, v: View?, pos: Int, id: Long) { Cue.setStyle(act, styles[pos].second) }
+            override fun onNothingSelected(parent: AdapterView<*>?) {}
+        }
+        p.addView(styleSpinner)
+        p.addView(ui.button("Play a sample of the voice cues") {
+            if (!Cue.enabled) ui.toast("Voice cues are switched off")
+            else playSample(listOf("connected", "pc_joined", "clip_to_phone", "cmd_ok", "cmd_fail", "pc_left", "connection_lost", "disconnected"), 0)
+        })
+
+    }
+
+    private fun generalPage(p: LinearLayout) {
+        val prefs = act.prefs
         p.addView(ui.label("When I share text to ${App.name(act)} from another app"))
         val modes = listOf("Ask each time" to "ask", "Put it in the PC clipboard" to "clip",
             "Put in clipboard and paste (Ctrl+V)" to "paste", "Type it as keys" to "type")
@@ -79,31 +116,18 @@ class SettingsTab(act: MainActivity, ui: Ui) : Tab(act, ui) {
         volumeBox.setOnCheckedChangeListener { _, c -> prefs.edit().putBoolean("volkeys", c).apply() }
         p.addView(volumeBox)
 
-        p.addView(ui.label("Voice cues"))
-        val cuesBox = ui.check("Play voice cues (connected, PC joined or left, clipboard, command understood or not)", Cue.enabled)
-        cuesBox.setOnCheckedChangeListener { _, c -> Cue.setEnabled(act, c) }
-        p.addView(cuesBox)
-        p.addView(ui.label("Cue style"))
-        val styles = listOf("Sound and voice" to "both", "Voice only" to "voice", "Sound only (quickest)" to "sound")
-        val styleSpinner = Spinner(act)
-        styleSpinner.adapter = ArrayAdapter<String>(act, android.R.layout.simple_spinner_dropdown_item, styles.map { it.first })
-        styleSpinner.setSelection(maxOf(0, styles.indexOfFirst { it.second == Cue.style }))
-        styleSpinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
-            override fun onItemSelected(parent: AdapterView<*>?, v: View?, pos: Int, id: Long) { Cue.setStyle(act, styles[pos].second) }
-            override fun onNothingSelected(parent: AdapterView<*>?) {}
-        }
-        p.addView(styleSpinner)
-        p.addView(ui.button("Play a sample of the voice cues") {
-            if (!Cue.enabled) ui.toast("Voice cues are switched off")
-            else playSample(listOf("connected", "pc_joined", "clip_to_phone", "cmd_ok", "cmd_fail", "pc_left", "connection_lost", "disconnected"), 0)
-        })
-
         p.addView(ui.label("Background"))
         p.addView(ui.button("Battery settings (set this app to Unrestricted)") {
             act.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
         })
 
-        p.addView(ui.label("Backup of everything"))
+        p.addView(ui.label("Welcome screen"))
+        p.addView(ui.note("The first-run screen where you choose between the offline voice model and the online recognizer."))
+        p.addView(ui.button("Show the welcome screen") { act.startActivity(android.content.Intent(act, WelcomeActivity::class.java)) })
+
+    }
+
+    private fun backupPage(p: LinearLayout) {
         p.addView(ui.note("Saves your connection profiles, macros, gestures and settings as text, so you can restore them after reinstalling or move them to another phone."))
         p.addView(ui.row(
             ui.button("Export backup") { exportBackup() },
@@ -118,10 +142,10 @@ class SettingsTab(act: MainActivity, ui: Ui) : Tab(act, ui) {
         p.addView(ui.note("A new build is downloaded by the app itself and installed by Android after you confirm. The first time, Android asks you to allow installing from this app."))
         p.addView(ui.note("Quick tile: swipe down the Android quick settings, edit tiles, and add \"${App.name(act)}\" for one-tap connect."))
 
-        p.addView(ui.label("Welcome screen"))
-        p.addView(ui.note("The first-run screen where you choose between the offline voice model and the online recognizer."))
-        p.addView(ui.button("Show the welcome screen") { act.startActivity(android.content.Intent(act, WelcomeActivity::class.java)) })
+    }
 
+    private fun helpPage(p: LinearLayout) {
+        support.build(p)
         p.addView(ui.label("Problems"))
         p.addView(ui.note("If the app crashes or hits an error, it is written to a log on this phone. You can read it or send it to the developer."))
         p.addView(ui.row(

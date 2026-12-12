@@ -1,0 +1,528 @@
+package com.example.nvdapocket
+
+import android.content.Context
+import android.content.Intent
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import org.json.JSONObject
+import java.io.BufferedReader
+import java.io.InputStreamReader
+import java.io.PrintWriter
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.SocketTimeoutException
+import java.net.Socket
+import java.security.MessageDigest
+import java.security.SecureRandom
+import java.security.cert.CertificateException
+import java.security.cert.X509Certificate
+import java.util.concurrent.Executors
+import javax.net.ssl.SSLContext
+import javax.net.ssl.SSLSocket
+import javax.net.ssl.SSLSocketFactory
+import javax.net.ssl.X509TrustManager
+
+/**
+ * The link to the NVDA Remote relay: TLS socket, certificate pinning, reconnecting, keep-alive, network watching,
+ * sending lines and reading messages. It knows nothing about speech, the clipboard or keys: what it receives is
+ * handed to the [Listener] (wired up by [Remote]).
+ */
+object Connection {
+
+    /** What the connection needs from the rest of the app. */
+    interface Listener {
+        fun speechMuted(): Boolean
+        /** The link just came up and the join message has been sent. */
+        fun onLinkUp()
+        /** The link was up and has dropped. */
+        fun onLinkDown()
+        fun onPcSpeech(text: String)
+        fun onPcSpeechCancel()
+        fun onPcClipboard(text: String)
+    }
+
+    private object Silent : Listener {
+        override fun speechMuted() = false
+        override fun onLinkUp() {}
+        override fun onLinkDown() {}
+        override fun onPcSpeech(text: String) {}
+        override fun onPcSpeechCancel() {}
+        override fun onPcClipboard(text: String) {}
+    }
+
+    @Volatile var listener: Listener = Silent
+
+    @Volatile var active = false       // user wants to be connected (auto-reconnects)
+    @Volatile var connected = false    // socket currently up
+    @Volatile var peers = 0            // controlled PCs seen in the channel
+    @Volatile private var generation = 0
+
+    private var appCtx: Context? = null
+    private var socket: SSLSocket? = null
+    @Volatile private var pending: Socket? = null   // a socket still in TCP connect / TLS handshake, so close can cut it short
+    private var writer: PrintWriter? = null
+    private val sender = Executors.newSingleThreadExecutor()
+    private val ui = Handler(Looper.getMainLooper())
+
+    private var base = "Not connected"
+    var lastStatus = "Not connected"
+    var statusListener: ((String) -> Unit)? = null
+    var serviceListener: ((String) -> Unit)? = null
+
+    // reconnecting, keep-alive and network watching
+    private val reconnectLock = Object()
+    @Volatile private var retryNow = false
+    @Volatile private var attempts = 0
+    @Volatile private var hadLoss = false          // the connection was up and then dropped, so the next success is a "restore"
+    @Volatile private var lastRx = 0L
+    @Volatile private var serverTalks = false      // the relay has sent us a ping/pong, so silence from it means trouble
+    private var netCb: ConnectivityManager.NetworkCallback? = null
+    @Volatile private var currentNet: Network? = null
+    private const val PING_MS = 25_000L
+    private const val WATCHDOG_MS = 90_000L
+    private const val ECHO_MS = 15_000L          // a ping/pong this soon after our ping counts as the relay answering us
+    private const val ECHOES_NEEDED = 3          // the relay must have answered this many pings before silence is treated as a dead link
+    @Volatile private var pingSentAt = 0L
+    @Volatile private var echoes = 0             // pings the relay has answered quickly on this connection
+    @Volatile private var connectedAt = 0L
+
+    private class CertChangedException(msg: String) : CertificateException(msg)
+
+    fun init(ctx: Context) { appCtx = ctx.applicationContext }
+
+    // ---------- status ----------
+    private fun compose(): String =
+        if (connected) "Connected | " + (if (peers > 0) "PC online" else "waiting for PC") + (if (listener.speechMuted()) " | speech muted" else "")
+        else base
+
+    fun publish() {
+        val t = compose()
+        lastStatus = t
+        ui.post { statusListener?.invoke(t); serviceListener?.invoke(t) }
+    }
+
+    fun setStatus(s: String) { base = s; publish() }
+
+    // ---------- connection ----------
+    /**
+     * Starts (or restarts) the connection loop. [afterSetup] runs once the state is reset and before the first attempt,
+     * for things the caller wants to do at that moment (starting the notification service, voice auto-start).
+     */
+    fun start(ctx: Context, host: String, port: Int, chan: String, trust: Boolean, afterSetup: () -> Unit = {}) {
+        val app = ctx.applicationContext
+        appCtx = app
+        closeSocketDeferred()
+        active = true
+        peers = 0
+        hadLoss = false
+        attempts = 0
+        generation++
+        val gen = generation
+        watchNetwork(app)
+        ConnLog.add("Connect requested: $host:$port")
+        afterSetup()
+        Thread {
+            var lastError: String? = null
+            while (active && gen == generation) {
+                retryNow = false
+                var certProblem = false
+                try {
+                    connectOnce(host, port, chan, trust, gen)
+                    lastError = null
+                } catch (e: Exception) {
+                    if (active && gen == generation) {
+                        if (isCertChanged(e)) certProblem = true
+                        else {
+                            lastError = e.message ?: e.javaClass.simpleName
+                            ConnLog.add("Connection error: $lastError")
+                            CrashLog.log("connect", e)
+                        }
+                    }
+                }
+                if (!(active && gen == generation)) break     // a newer connection owns the shared state now: do not touch it
+                val wasUp = connected
+                connected = false
+                peers = 0
+                if (certProblem) {
+                    ConnLog.add("The server's certificate is different from the remembered one. Stopped.")
+                    Cue.play("cert_changed")
+                    haltWith("The server certificate changed. If that is expected, press Forget the remembered certificate (Connect tab, Network page), then connect again.")
+                    break
+                }
+                if (wasUp) {
+                    listener.onLinkDown()
+                    hadLoss = true
+                    attempts = 0
+                    ConnLog.add("Connection lost after ${(SystemClock.elapsedRealtime() - connectedAt) / 1000} s" + (lastError?.let { " ($it)" } ?: ""))
+                    Cue.play("connection_lost")
+                }
+                attempts++
+                val delaySec = if (attempts == 1) 1 else minOf(15, 2 shl minOf(attempts - 2, 3))   // 1, 2, 4, 8, 15, 15... (each retry also tries another IP / network)
+                var left = delaySec
+                while (left > 0 && active && gen == generation && !retryNow) {
+                    setStatus("Connection lost. Reconnecting in $left s (attempt $attempts)" + (lastError?.let { ": $it" } ?: ""))
+                    synchronized(reconnectLock) {
+                        if (!retryNow) try { reconnectLock.wait(1000) } catch (_: InterruptedException) {}
+                    }
+                    left--
+                }
+                if (active && gen == generation) ConnLog.add("Reconnecting (attempt $attempts)")
+            }
+        }.start()
+    }
+
+    /** Ends the connection for good: stops reconnecting, closes the socket after queued sends, stops the notification service. */
+    fun close(ctx: Context) {
+        active = false
+        generation++
+        connected = false
+        peers = 0
+        unwatchNetwork(ctx.applicationContext)
+        closeSocketDeferred()
+        ctx.applicationContext.stopService(Intent(ctx.applicationContext, RemoteService::class.java))
+    }
+
+    /** Stops for good after a problem that retrying cannot fix. */
+    private fun haltWith(msg: String) {
+        active = false
+        generation++
+        connected = false
+        peers = 0
+        val c = appCtx
+        if (c != null) {
+            unwatchNetwork(c)
+            try { c.stopService(Intent(c, RemoteService::class.java)) } catch (_: Exception) {}
+        }
+        closeSocket()
+        setStatus(msg)
+    }
+
+    private fun isCertChanged(e: Throwable): Boolean {
+        var t: Throwable? = e
+        var n = 0
+        while (t != null && n++ < 8) { if (t is CertChangedException) return true; t = t.cause }
+        return false
+    }
+
+    /** Closes the connection after everything already queued for sending (for example key releases) has gone out. */
+    private fun closeSocketDeferred() {
+        val s = socket
+        val pend = pending
+        socket = null
+        pending = null
+        try { pend?.close() } catch (_: Exception) {}
+        sender.execute { try { s?.close() } catch (_: Exception) {} }
+    }
+
+    private fun closeSocket() {
+        try { pending?.close() } catch (_: Exception) {}
+        pending = null
+        try { socket?.close() } catch (_: Exception) {}
+        socket = null
+    }
+
+    /** Wakes the reconnect loop so it tries again at once (used when the network comes back). */
+    private fun kick() {
+        if (connected) return
+        synchronized(reconnectLock) { retryNow = true; reconnectLock.notifyAll() }
+    }
+
+    /** Sends a ping now and drops the connection if nothing at all arrives within 8 seconds. */
+    private fun probeConnection() {
+        val s = socket ?: return
+        val before = lastRx
+        sendPing(s)
+        Thread {
+            try { Thread.sleep(8000) } catch (_: InterruptedException) { return@Thread }
+            if (socket === s && connected && lastRx == before) {
+                ConnLog.add("No answer after the network change, reconnecting")
+                try { s.close() } catch (_: Exception) {}
+            }
+        }.apply { isDaemon = true; start() }
+    }
+
+    private fun sendPing(s: SSLSocket) {
+        sender.execute {
+            val w = writer
+            if (socket === s && w != null) {
+                try {
+                    pingSentAt = SystemClock.elapsedRealtime()
+                    w.println("{\"type\":\"ping\"}"); w.flush()
+                    if (w.checkError()) {
+                        ConnLog.add("The keep-alive could not be sent, reconnecting")
+                        try { s.close() } catch (_: Exception) {}
+                    }
+                } catch (_: Exception) {}
+            }
+        }
+    }
+
+    // ---------- watching the network ----------
+    private fun watchNetwork(app: Context) {
+        unwatchNetwork(app)
+        val cm = app.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
+        val cb = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(n: Network) {
+                val prev = currentNet
+                currentNet = n
+                if (prev != null && prev != n) {
+                    ConnLog.add("Network changed")
+                    if (connected) {
+                        val oldAlive = try { cm.getNetworkCapabilities(prev) != null } catch (_: Exception) { false }
+                        if (oldAlive && echoes >= ECHOES_NEEDED) probeConnection()   // old network still exists and the relay answers pings: just check the link
+                        else { ConnLog.add("Dropping the connection to use the new network"); closeSocket() }
+                    }
+                } else if (prev == null) ConnLog.add("Network available")
+                kick()
+            }
+            override fun onLost(n: Network) {
+                if (currentNet == n) {
+                    currentNet = null
+                    ConnLog.add("Network lost")
+                    if (connected) closeSocket()
+                }
+            }
+        }
+        try { cm.registerDefaultNetworkCallback(cb); netCb = cb } catch (e: Exception) { CrashLog.log("network", e) }
+    }
+
+    private fun unwatchNetwork(app: Context) {
+        val cb = netCb ?: return
+        netCb = null
+        currentNet = null
+        try { (app.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager)?.unregisterNetworkCallback(cb) } catch (_: Exception) {}
+    }
+
+    // ---------- certificate: remember on first use, refuse if it changes ----------
+    private fun fingerprint(c: X509Certificate): String =
+        MessageDigest.getInstance("SHA-256").digest(c.encoded).joinToString(":") { "%02X".format(it) }
+
+    private fun pinningFactory(host: String, port: Int): SSLSocketFactory {
+        val id = "$host:$port"
+        val tm = object : X509TrustManager {
+            override fun checkClientTrusted(c: Array<X509Certificate>?, a: String?) {}
+            override fun checkServerTrusted(c: Array<X509Certificate>?, a: String?) {
+                val leaf = c?.firstOrNull() ?: throw CertificateException("The server sent no certificate")
+                val fp = fingerprint(leaf)
+                val ctx = appCtx ?: return
+                val pin = Store.pin(ctx, id)
+                when {
+                    pin == null -> { Store.setPin(ctx, id, fp); ConnLog.add("Remembered the certificate of $id (${fp.take(23)}...)") }
+                    pin == fp -> {}
+                    else -> throw CertChangedException("The certificate of $id changed")
+                }
+            }
+            override fun getAcceptedIssuers() = arrayOf<X509Certificate>()
+        }
+        return SSLContext.getInstance("TLS").apply { init(null, arrayOf(tm), SecureRandom()) }.socketFactory
+    }
+
+    private fun transportName(cm: ConnectivityManager?, n: Network?): String {
+        if (n == null || cm == null) return "default network"
+        val c = try { cm.getNetworkCapabilities(n) } catch (_: Exception) { null } ?: return "network"
+        return when {
+            c.hasTransport(NetworkCapabilities.TRANSPORT_VPN) -> "VPN"
+            c.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "Wi-Fi"
+            c.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "mobile data"
+            c.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> "Ethernet"
+            else -> "network"
+        }
+    }
+
+    /** The default network first, then every other network that has internet, so a retry can leave a Wi-Fi that swallows the connection. */
+    private fun candidateNetworks(cm: ConnectivityManager?): List<Network?> {
+        if (cm == null) return listOf(null)
+        val first: Network? = currentNet ?: try { cm.activeNetwork } catch (_: Exception) { null }
+        val out = ArrayList<Network?>()
+        out.add(first)
+        try {
+            for (n in cm.allNetworks) {
+                if (n == first) continue
+                val c = cm.getNetworkCapabilities(n) ?: continue
+                if (c.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) out.add(n)
+            }
+        } catch (e: Exception) { CrashLog.log("networks", e) }
+        return out
+    }
+
+    /**
+     * TCP connect + TLS handshake with short time limits. Tries the addresses of the host one by one (IPv4 and IPv6),
+     * and on every failed round starts on the next network, because the log showed hours of "connected, then the
+     * handshake never answered" on one network while another network worked at once.
+     */
+    private fun openSecure(host: String, port: Int, trust: Boolean, gen: Int, attempt: Int): SSLSocket {
+        val cm = appCtx?.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+        val nets = candidateNetworks(cm)
+        val net = nets[attempt % nets.size]
+        val netName = transportName(cm, net)
+        val all = try { (if (net != null) net.getAllByName(host) else InetAddress.getAllByName(host)).toList() }
+                  catch (e: Exception) { throw java.io.IOException("Cannot find $host on $netName (${e.message})", e) }
+        // IPv4 and IPv6 alternate so one broken family can never block every try
+        val v4 = all.filter { it is java.net.Inet4Address }
+        val v6 = all.filter { it !is java.net.Inet4Address }
+        val ordered = ArrayList<InetAddress>()
+        for (i in 0 until maxOf(v4.size, v6.size)) { v4.getOrNull(i)?.let { ordered.add(it) }; v6.getOrNull(i)?.let { ordered.add(it) } }
+        val start = (attempt / nets.size) % ordered.size
+        val factory: SSLSocketFactory = if (trust) pinningFactory(host, port) else SSLSocketFactory.getDefault() as SSLSocketFactory
+        val began = SystemClock.elapsedRealtime()
+        var last: Exception? = null
+        for (k in 0 until minOf(3, ordered.size)) {
+            if (!(active && gen == generation)) throw java.io.IOException("Cancelled")
+            if (k > 0 && SystemClock.elapsedRealtime() - began > 20_000) break
+            val addr = ordered[(start + k) % ordered.size]
+            val raw: Socket = net?.socketFactory?.createSocket() ?: Socket()
+            if (!(active && gen == generation)) { try { raw.close() } catch (_: Exception) {}; throw java.io.IOException("Cancelled") }
+            pending = raw
+            try {
+                raw.keepAlive = true
+                raw.tcpNoDelay = true
+                raw.connect(InetSocketAddress(addr, port), 6000)
+                val tcpMs = SystemClock.elapsedRealtime() - began
+                raw.soTimeout = 8000                        // the TLS handshake must answer within 8 s
+                val s = factory.createSocket(raw, host, port, true) as SSLSocket
+                if (!trust) {                               // verify the certificate is really for this host (not done by default on a bare SSLSocket)
+                    val ps = s.sslParameters
+                    ps.endpointIdentificationAlgorithm = "HTTPS"
+                    s.sslParameters = ps
+                }
+                s.startHandshake()
+                s.soTimeout = 0                             // reads may block for as long as the link is quiet
+                if (attempt > 0 || k > 0) ConnLog.add("Secure connection to ${addr.hostAddress} over $netName (TCP ${tcpMs} ms)")
+                return s
+            } catch (e: Exception) {
+                try { raw.close() } catch (_: Exception) {}
+                last = e
+                if (isCertChanged(e)) throw e
+                if (active && gen == generation) {
+                    val why = if (e is SocketTimeoutException && raw.isConnected) "TCP connected but the secure handshake got no answer within 8 s"
+                              else (e.message ?: e.javaClass.simpleName)
+                    ConnLog.add("Could not reach ${addr.hostAddress} over $netName: $why")
+                }
+            } finally {
+                if (pending === raw) pending = null
+            }
+        }
+        throw last ?: java.io.IOException("No connection")
+    }
+
+    private fun connectOnce(host: String, port: Int, chan: String, trust: Boolean, gen: Int) {
+        setStatus("Connecting...")
+        ConnLog.add("Connecting to $host:$port")
+        val s = openSecure(host, port, trust, gen, attempts)
+        if (!(active && gen == generation)) { try { s.close() } catch (_: Exception) {}; return }   // stopped or replaced while connecting: never become the live connection
+        socket = s
+        writer = PrintWriter(s.getOutputStream(), true)
+        lastRx = SystemClock.elapsedRealtime()
+        connectedAt = lastRx
+        serverTalks = false
+        echoes = 0
+        pingSentAt = 0L
+        connected = true
+        attempts = 0
+        sendJson(JSONObject().put("type", "protocol_version").put("version", 2))
+        sendJson(JSONObject().put("type", "join").put("channel", chan).put("connection_type", "master"))
+        listener.onLinkUp()
+        if (hadLoss) { hadLoss = false; ConnLog.add("Connection restored"); Cue.play("connection_restored") }
+        else { ConnLog.add("Connected"); Cue.play("connected") }
+        publish()
+        startKeepAlive(s)
+        val r = BufferedReader(InputStreamReader(s.getInputStream()))
+        r.forEachLine {
+            lastRx = SystemClock.elapsedRealtime()
+            try { handle(it) } catch (e: Exception) { CrashLog.log("handle", e) }   // one bad message must never drop the connection
+        }
+        if (active) ConnLog.add("The server closed the connection after ${(SystemClock.elapsedRealtime() - connectedAt) / 1000} s")
+    }
+
+    /**
+     * Sends a small ping now and then. The connection is only declared dead when the relay has been proven to answer
+     * our pings (so silence really means trouble) and pings are switched on. A relay that never answers and is just
+     * quiet is left alone: a quiet link is normal, and cutting it was the cause of the repeated "connection lost".
+     */
+    private fun startKeepAlive(s: SSLSocket) {
+        Thread {
+            while (socket === s && connected && active) {
+                try { Thread.sleep(PING_MS) } catch (_: InterruptedException) { return@Thread }
+                if (socket !== s || !connected) return@Thread
+                val c = appCtx
+                val pingOn = c == null || Store.prefs(c).getBoolean("ping", true)
+                val idle = SystemClock.elapsedRealtime() - lastRx
+                if (pingOn && echoes >= ECHOES_NEEDED && idle > WATCHDOG_MS) {
+                    ConnLog.add("Nothing from the server for ${idle / 1000} s although it normally answers, reconnecting")
+                    try { s.close() } catch (_: Exception) {}
+                    return@Thread
+                }
+                if (pingOn) sendPing(s)
+            }
+        }.apply { isDaemon = true; start() }
+    }
+
+
+    // ---------- messages from the relay ----------
+    private fun handle(line: String) {
+        val m = try { JSONObject(line) } catch (_: Exception) { return }
+        when (m.optString("type")) {
+            "speak" -> {
+                val seq = m.optJSONArray("sequence") ?: return
+                val sb = StringBuilder()
+                for (i in 0 until seq.length()) (seq.opt(i) as? String)?.let { if (it.isNotBlank()) sb.append(it).append(' ') }
+                val t = sb.toString().trim()
+                if (t.isNotEmpty()) listener.onPcSpeech(t)
+            }
+            "set_clipboard_text" -> {
+                val t = m.optString("text", "")
+                if (t.isNotEmpty()) listener.onPcClipboard(t)
+            }
+            "cancel" -> listener.onPcSpeechCancel()
+            "ping", "pong" -> {
+                serverTalks = true
+                val sent = pingSentAt
+                if (sent != 0L && SystemClock.elapsedRealtime() - sent < ECHO_MS) { pingSentAt = 0L; echoes++ }
+            }
+            "channel_joined" -> {
+                var n = 0
+                val cl = m.optJSONArray("clients")
+                if (cl != null) for (i in 0 until cl.length()) {
+                    if (cl.optJSONObject(i)?.optString("connection_type") == "slave") n++
+                }
+                peers = n
+                if (n > 0) Cue.play("pc_joined")
+                publish()
+            }
+            "client_joined" -> {
+                val ct = m.optJSONObject("client")?.optString("connection_type")
+                if (ct == null || ct == "slave") { peers++; Haptics.vibrate(40); ConnLog.add("PC joined the channel"); Cue.play("pc_joined") }
+                publish()
+            }
+            "client_left" -> {
+                val ct = m.optJSONObject("client")?.optString("connection_type")
+                if (ct == null || ct == "slave") {
+                    peers = maxOf(0, peers - 1)
+                    ConnLog.add("PC left the channel")
+                    if (peers == 0) { Haptics.vibrate(150); Cue.play("pc_left") }
+                }
+                publish()
+            }
+        }
+    }
+
+    // ---------- sending ----------
+    fun sendJson(o: JSONObject) {
+        if (!connected) return
+        val s = socket
+        sender.execute {
+            try {
+                val w = writer
+                w?.println(o.toString()); w?.flush()
+                if (w != null && w.checkError() && socket === s) {
+                    ConnLog.add("Sending failed, reconnecting")
+                    try { s?.close() } catch (_: Exception) {}
+                }
+            } catch (_: Exception) {}
+        }
+    }
+}

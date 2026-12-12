@@ -8,6 +8,7 @@ import com.example.nvdapocket.ui.Ui
 
 class NvdaTab(act: MainActivity, ui: Ui) : Tab(act, ui) {
     override val title = "NVDA"
+    override val pages = listOf("Commands", "Browse", "Objects", "Windows")
 
     private fun nvdaKey(shift: Boolean, vk: Int, ext: Boolean) {
         Remote.sendKey(0x2D, true, true)
@@ -17,14 +18,24 @@ class NvdaTab(act: MainActivity, ui: Ui) : Tab(act, ui) {
         Remote.sendKey(0x2D, true, false)
     }
 
-    override fun build(p: LinearLayout) {
-        p.addView(ui.label("NVDA commands (laptop and desktop layouts share these)"))
+    override fun buildPage(i: Int, p: LinearLayout) {
+        when (i) {
+            0 -> commandsPage(p)
+            1 -> browsePage(p)
+            2 -> objectsPage(p)
+            else -> windowsPage(p)
+        }
+    }
+
+    private fun commandsPage(p: LinearLayout) {
+        p.addView(ui.note("Laptop and desktop layouts share these."))
         ui.grid(p, listOf("Say all" to "say all", "Read line" to "read line", "Read title" to "read title",
             "Where am I" to "where am i", "NVDA menu" to "nvda menu", "Speech mode" to "speech mode",
             "Stop speech" to "stop speech", "Pause speech" to "pause speech", "Elements list" to "elements list",
             "NVDA settings" to "nvda settings"), 2)
+    }
 
-        p.addView(ui.label("Browse mode navigation"))
+    private fun browsePage(p: LinearLayout) {
         val prev = ToggleButton(act).apply { textOn = "Going backwards"; textOff = "Going forwards"; text = "Going forwards"; isAllCaps = false }
         p.addView(prev)
         val keys = listOf("Heading" to 0x48, "Link" to 0x4B, "Button" to 0x42, "Table" to 0x54, "Landmark" to 0x44,
@@ -40,8 +51,10 @@ class NvdaTab(act: MainActivity, ui: Ui) : Tab(act, ui) {
             }
             p.addView(r); i += 3
         }
+    }
 
-        p.addView(ui.label("Object navigation (the closest thing to a mouse)"))
+    private fun objectsPage(p: LinearLayout) {
+        p.addView(ui.note("Object navigation is the closest thing to a mouse."))
         val desktop = ui.check("Desktop layout (numpad keys). Unchecked = laptop layout", false)
         p.addView(desktop)
         p.addView(ui.row(
@@ -53,8 +66,9 @@ class NvdaTab(act: MainActivity, ui: Ui) : Tab(act, ui) {
         p.addView(ui.row(
             ui.button("Activate") { if (desktop.isChecked) nvdaKey(false, 0x0D, true) else nvdaKey(false, 0x0D, false) },
             ui.button("Report") { if (desktop.isChecked) nvdaKey(false, 0x0C, false) else nvdaKey(true, 0x4F, false) }))
+    }
 
-        p.addView(ui.label("Windows shortcuts"))
+    private fun windowsPage(p: LinearLayout) {
         ui.grid(p, listOf("Start menu" to "start menu", "Switch window" to "switch window", "Close window" to "close window",
             "Show desktop" to "show desktop", "Run dialog" to "run dialog", "File explorer" to "file explorer",
             "Task manager" to "task manager", "Lock screen" to "lock screen", "Select all" to "select all",

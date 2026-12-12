@@ -18,10 +18,8 @@ import android.widget.ScrollView
 import android.widget.TextView
 import com.example.nvdapocket.tabs.ConnectTab
 import com.example.nvdapocket.tabs.ControlTab
-import com.example.nvdapocket.tabs.MacrosTab
 import com.example.nvdapocket.tabs.NvdaTab
 import com.example.nvdapocket.tabs.SettingsTab
-import com.example.nvdapocket.tabs.SupportTab
 import com.example.nvdapocket.tabs.Tab
 import com.example.nvdapocket.tabs.VoiceTab
 import com.example.nvdapocket.ui.Ui
@@ -40,8 +38,14 @@ class MainActivity : Activity() {
     private lateinit var connectBtn: Button
     private lateinit var muteBtn: Button
     private lateinit var content: LinearLayout
+    private lateinit var scroller: ScrollView
+    private lateinit var mainBox: LinearLayout     // the row(s) of main tabs
+    private lateinit var subBox: LinearLayout      // the row(s) of sub-tabs of the shown main tab
     private val tabs = mutableListOf<Tab>()
-    private val tabBtns = mutableListOf<Button>()
+    private val mainBtns = mutableListOf<Button>()
+    private val subBtns = mutableListOf<Button>()
+    private var curTab = -1
+    private val curPage = HashMap<Int, Int>()      // the page last shown in each main tab
 
     private lateinit var connectTab: ConnectTab
     private lateinit var voiceTab: VoiceTab
@@ -66,17 +70,19 @@ class MainActivity : Activity() {
         val outer = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         applySystemBarInsets(outer)
         val header = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(ui.dp(8), ui.dp(8), ui.dp(8), 0) }
-        connectBtn = Button(this).apply { text = "Connect" }
+        status = TextView(this).apply { textSize = 16f; setPadding(ui.dp(12), ui.dp(8), ui.dp(12), ui.dp(8)) }
+        showStatus(Remote.lastStatus)
+        connectBtn = Button(this).apply { text = "Connect"; isAllCaps = false }
         connectBtn.setOnClickListener {
             if (Remote.active) { Remote.stop(this); updateUi() } else connectTab.connectFromFields()
         }
-        muteBtn = Button(this).apply { text = "Mute speech" }
+        muteBtn = Button(this).apply { text = "Mute speech"; isAllCaps = false }
         muteBtn.setOnClickListener { Remote.toggleMute(); updateUi() }
         val top = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         top.addView(connectBtn, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
         top.addView(muteBtn, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-        status = TextView(this).apply { text = Remote.lastStatus; textSize = 16f }
-        header.addView(top); header.addView(status)
+        header.addView(status, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+        header.addView(top)
         outer.addView(header)
 
         connectTab = ConnectTab(this, ui)
@@ -86,38 +92,41 @@ class MainActivity : Activity() {
         tabs.add(ControlTab(this, ui))
         tabs.add(NvdaTab(this, ui))
         tabs.add(voiceTab)
-        tabs.add(MacrosTab(this, ui))
         tabs.add(settingsTab)
-        tabs.add(SupportTab(this, ui))
 
-        // The tabs sit in fixed rows of three, never in a scroller, so a swipe can't push Connect or Settings off screen.
-        val tabBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(ui.dp(4), 0, ui.dp(4), 0) }
-        var tabRow: LinearLayout? = null
-        tabs.forEachIndexed { i, t ->
-            if (i % 3 == 0) { tabRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }; tabBox.addView(tabRow) }
-            val tb = Button(this).apply { text = t.title; isAllCaps = false; textSize = 13f }
-            tb.setOnClickListener { showTab(i) }
-            tabBtns.add(tb)
-            tabRow!!.addView(tb, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-        }
-        // keep the buttons of a short last row the same width as the others
-        repeat((3 - tabs.size % 3) % 3) { tabRow!!.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f)) }
-        outer.addView(tabBox)
+        // Two fixed rows, never in a scroller, so a swipe can't push Connect or Settings off screen: the main tabs, and under
+        // them the sub-tabs (pages) of the main tab that is shown. A main tab with one page has no sub-tab row.
+        mainBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(ui.dp(6), ui.dp(4), ui.dp(6), 0) }
+        tabs.forEachIndexed { i, t -> mainBtns.add(ui.tabButton(t.title, i, tabs.size) { showTab(i) }) }
+        ui.fillRows(mainBox, mainBtns, ui.tabsPerRow(tabs.size))
+        outer.addView(mainBox)
+        subBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(ui.dp(6), 0, ui.dp(6), 0) }
+        outer.addView(subBox)
 
         content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        outer.addView(ScrollView(this).apply { addView(content) }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
+        scroller = ScrollView(this).apply { addView(content) }
+        outer.addView(scroller, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f))
         setContentView(outer)
 
         for (t in tabs) {
-            val p = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(ui.dp(8), ui.dp(8), ui.dp(8), ui.dp(8)) }
-            content.addView(p)
-            t.panel = p
-            t.build(p)
+            // one panel per page; the pane title makes TalkBack say the page's name when it appears
+            val panels = t.pages.map { name ->
+                LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    setPadding(ui.dp(8), ui.dp(8), ui.dp(8), ui.dp(8))
+                    ui.spaced(this)
+                    visibility = View.GONE
+                    if (Build.VERSION.SDK_INT >= 28) accessibilityPaneTitle = name
+                    content.addView(this)
+                }
+            }
+            t.panels = panels
+            panels.forEachIndexed { idx, panel -> t.buildPage(idx, panel) }
         }
         showTab(1)
         updateUi()
 
-        if (CrashLog.consumeCrashFlag(this)) ui.toast("The app closed unexpectedly last time. See Settings, Problems.")
+        if (CrashLog.consumeCrashFlag(this)) ui.toast("The app closed unexpectedly last time. See Settings, Help.")
         if (prefs.getBoolean("auto", false) && !Remote.active) connectTab.connectLast()
         handleIntent(intent)
         val fromTile = intent?.getBooleanExtra("connect_last", false) == true || intent?.getBooleanExtra("start_voice", false) == true
@@ -180,8 +189,8 @@ class MainActivity : Activity() {
             recreate()
             return
         }
-        Remote.statusListener = { s -> status.text = s; updateUi() }
-        status.text = Remote.lastStatus
+        Remote.statusListener = { s -> showStatus(s); updateUi() }
+        showStatus(Remote.lastStatus)
         updateUi()
         tabs.forEach { it.onResume() }
     }
@@ -203,12 +212,39 @@ class MainActivity : Activity() {
     }
 
     // ---------- used by the tabs ----------
-    fun showTab(i: Int) {
-        tabs.forEachIndexed { idx, t -> t.panel.visibility = if (idx == i) android.view.View.VISIBLE else android.view.View.GONE }
-        tabBtns.forEachIndexed { idx, tb -> tb.text = if (idx == i) "[" + tabs[idx].title + "]" else tabs[idx].title }
+    /** Shows a main tab on the page that was last open in it. */
+    fun showTab(i: Int) = showPage(i, curPage[i] ?: 0)
+
+    /** Shows page [page] of main tab [i]. */
+    fun showPage(i: Int, page: Int) {
+        val t = tabs[i]
+        val pg = page.coerceIn(0, t.pages.size - 1)
+        curPage[i] = pg
+        if (i != curTab) buildSubTabs(i)
+        curTab = i
+        tabs.forEachIndexed { ti, tab ->
+            tab.panels.forEachIndexed { pi, p -> p.visibility = if (ti == i && pi == pg) View.VISIBLE else View.GONE }
+        }
+        mainBtns.forEachIndexed { idx, b -> ui.styleTab(b, idx == i) }
+        subBtns.forEachIndexed { idx, b -> ui.styleTab(b, idx == pg) }
+        scroller.scrollTo(0, 0)
     }
 
-    fun setStatusText(s: String) { status.text = s }
+    private fun buildSubTabs(i: Int) {
+        val names = tabs[i].pages
+        subBtns.clear()
+        if (names.size <= 1) { subBox.removeAllViews(); subBox.visibility = View.GONE; return }
+        names.forEachIndexed { idx, name -> subBtns.add(ui.tabButton(name, idx, names.size) { showPage(i, idx) }) }
+        ui.fillRows(subBox, subBtns, ui.tabsPerRow(names.size))
+        subBox.visibility = View.VISIBLE
+    }
+
+    fun setStatusText(s: String) = showStatus(s)
+
+    private fun showStatus(s: String) {
+        status.text = s
+        ui.styleBanner(status, s)
+    }
 
     fun updateUi() {
         connectBtn.text = if (Remote.active) "Disconnect" else "Connect"

@@ -4,6 +4,23 @@ Build: push to GitHub (Actions builds it) or run build.ps1 / build.sh.
 The APK is signed with the key in app/nvdapocket.jks so later builds install over earlier ones.
 Each GitHub build also creates a Release you can download on the phone.
 
+Screens (two rows of tabs, no scrolling tab strip; the second row shows the pages of the chosen tab):
+- Connect: Server, Network.        - Control: Gestures, Keys, Clipboard, Macros.
+- NVDA: Commands, Browse, Objects, Windows.   - Voice: Listen, Engine, Wake word, Commands.
+- Settings: Speech, Cues, General, Backup, Help (support contact, problem log).
+The status line at the top is green when connected, amber while connecting or reconnecting, red after a certificate problem.
+
+Code layout (app/src/main/java/com/example/nvdapocket):
+- Remote.kt          the one entry point the screens use; it only wires the parts below together.
+- Connection.kt      TLS link to the relay: certificate pinning, reconnecting, keep-alive, network watching, sending.
+- SpeechOutput.kt    the phone's text-to-speech: engine, voice, speed, pitch, queue, mute.
+- ClipboardBridge.kt clipboard text in both directions, including the "NVDA+C" capture fallback.
+- KeySender.kt       key presses, typed text, held modifiers, macro recording.
+- KeyCodes.kt        pure character-to-key table (unit tested in app/src/test).
+- Haptics.kt         vibration.
+- tabs/              one class per main tab; a tab with several pages overrides pages and buildPage.
+Unit tests run in the GitHub build before the APK is made (gradle testDebugUnitTest).
+
 New in 3.2:
 - Gesture mode (Control tab): the whole screen is the gesture pad. Press Back twice to leave. Practice mode says what each gesture is.
 - Connection: backoff reconnect, reconnect when the network returns, keep-alive, certificate remembered on first use,
@@ -16,7 +33,7 @@ New in 3.2:
 New in 3.3:
 - Speech engine and voice can be chosen inside the app (Settings) and apply at once.
 - Sound effects with the voice cues, with a cue style setting (sound and voice / voice only / sound only).
-- Support tab: WhatsApp and email, with a ready-made message that can include app and phone details.
+- Support (now Settings, Help): WhatsApp and email, with a ready-made message that can include app and phone details.
 - New app name.
 
 New in 3.4 (connection fixes):

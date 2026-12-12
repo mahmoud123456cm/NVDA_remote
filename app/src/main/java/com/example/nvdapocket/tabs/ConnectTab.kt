@@ -18,6 +18,7 @@ import com.example.nvdapocket.ui.Ui
 
 class ConnectTab(act: MainActivity, ui: Ui) : Tab(act, ui) {
     override val title = "Connect"
+    override val pages = listOf("Server", "Network")
 
     private lateinit var profileSpinner: Spinner
     private lateinit var nameField: EditText
@@ -27,7 +28,9 @@ class ConnectTab(act: MainActivity, ui: Ui) : Tab(act, ui) {
     private lateinit var trustBox: CheckBox
     private var profiles = mutableListOf<Store.Profile>()
 
-    override fun build(p: LinearLayout) {
+    override fun buildPage(i: Int, p: LinearLayout) { if (i == 0) serverPage(p) else networkPage(p) }
+
+    private fun serverPage(p: LinearLayout) {
         profileSpinner = Spinner(act)
         nameField = ui.field("Profile name", "")
         hostField = ui.field("Server host", "")
@@ -43,17 +46,6 @@ class ConnectTab(act: MainActivity, ui: Ui) : Tab(act, ui) {
             ui.button("Save profile") { saveProfile() },
             ui.button("Delete profile") { deleteProfile() }))
         p.addView(ui.note("Pick a profile above, then press Connect at the top."))
-        p.addView(ui.button("Forget the remembered certificate") { forgetCertificate() })
-
-        val ping = ui.check("Send a small keep-alive every 25 seconds (helps notice a dead connection)", act.prefs.getBoolean("ping", true))
-        ping.setOnCheckedChangeListener { _, c -> act.prefs.edit().putBoolean("ping", c).apply() }
-        p.addView(ping)
-
-        p.addView(ui.label("Connection history"))
-        p.addView(ui.row(
-            ui.button("View") { viewHistory() },
-            ui.button("Send") { sendHistory() },
-            ui.button("Clear") { ConnLog.clear(); ui.toast("History cleared") }))
         profileSpinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
             override fun onItemSelected(parent: AdapterView<*>?, v: View?, pos: Int, id: Long) {
                 if (pos < profiles.size) {
@@ -66,6 +58,20 @@ class ConnectTab(act: MainActivity, ui: Ui) : Tab(act, ui) {
             override fun onNothingSelected(parent: AdapterView<*>?) {}
         }
         refreshProfiles(act.prefs.getString("last", null))
+    }
+
+    private fun networkPage(p: LinearLayout) {
+        p.addView(ui.button("Forget the remembered certificate") { forgetCertificate() })
+
+        val ping = ui.check("Send a small keep-alive every 25 seconds (helps notice a dead connection)", act.prefs.getBoolean("ping", true))
+        ping.setOnCheckedChangeListener { _, c -> act.prefs.edit().putBoolean("ping", c).apply() }
+        p.addView(ping)
+
+        p.addView(ui.label("Connection history"))
+        p.addView(ui.row(
+            ui.button("View") { viewHistory() },
+            ui.button("Send") { sendHistory() },
+            ui.button("Clear") { ConnLog.clear(); ui.toast("History cleared") }))
     }
 
     private fun forgetCertificate() {
@@ -131,7 +137,7 @@ class ConnectTab(act: MainActivity, ui: Ui) : Tab(act, ui) {
     fun connectFromFields() {
         val h = hostField.text.toString().trim()
         val k = keyField.text.toString().trim()
-        if (h.isEmpty() || k.isEmpty()) { act.setStatusText("Enter host and key on the Connect tab"); act.showTab(0); return }
+        if (h.isEmpty() || k.isEmpty()) { act.setStatusText("Enter host and key on the Connect tab"); act.showPage(0, 0); return }
         val name = nameField.text.toString().trim()
         if (name.isNotEmpty()) act.prefs.edit().putString("last", name).apply()
         Remote.start(act, h, portField.text.toString().toIntOrNull() ?: 6837, k, trustBox.isChecked)

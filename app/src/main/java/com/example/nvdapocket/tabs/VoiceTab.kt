@@ -22,6 +22,7 @@ import com.example.nvdapocket.ui.Ui
 /** Settings and buttons for voice commands. The listening itself lives in VoiceEngine, so it keeps going when you leave this tab or the app. */
 class VoiceTab(act: MainActivity, ui: Ui) : Tab(act, ui) {
     override val title = "Voice"
+    override val pages = listOf("Listen", "Engine", "Wake word", "Commands")
 
     private lateinit var voiceBtn: Button
     private lateinit var voiceStatus: TextView
@@ -37,12 +38,45 @@ class VoiceTab(act: MainActivity, ui: Ui) : Tab(act, ui) {
     private lateinit var missingNote: TextView
     private val wakeDefaults = mapOf("en" to "computer", "fr" to "ordinateur", "ar" to "كمبيوتر")
 
-    override fun build(p: LinearLayout) {
+    override fun buildPage(i: Int, p: LinearLayout) {
+        when (i) {
+            0 -> listenPage(p)
+            1 -> enginePage(p)
+            2 -> wakePage(p)
+            else -> commandsPage(p)
+        }
+        if (i == pages.lastIndex) refresh()      // every page exists now
+    }
+
+    private fun listenPage(p: LinearLayout) {
         voiceBtn = ui.button("Start voice commands") { if (VoiceEngine.on) VoiceEngine.stop() else begin(false) }
         voiceStatus = TextView(act).apply { text = VoiceEngine.statusText }
         p.addView(voiceBtn); p.addView(voiceStatus)
         p.addView(ui.note("Once started it keeps listening, also when you leave the app or lock the screen, until you press Stop or say \"stop listening\". After each command you hear a voice cue (done or not understood) and it listens again."))
 
+        val autoBox = ui.check("Start voice commands automatically when I connect", act.prefs.getBoolean("voiceAuto", false))
+        autoBox.setOnCheckedChangeListener { _, c -> act.prefs.edit().putBoolean("voiceAuto", c).apply() }
+        p.addView(autoBox)
+        p.addView(ui.note("Works when you press Connect or use the Connect tile, because Android only lets the microphone start while the app is open. You can also start and stop voice commands from the \"Voice commands\" Quick Settings tile (edit your quick settings tiles to add it)."))
+
+        val punctBox = ui.check("Spoken punctuation in dictation (say comma, period, question mark, new line...)", act.prefs.getBoolean("dictPunct", true))
+        punctBox.setOnCheckedChangeListener { _, c -> act.prefs.edit().putBoolean("dictPunct", c).apply() }
+        p.addView(punctBox)
+
+        dictBtn = ui.button("Start dictation (everything you say is typed)") {
+            if (VoiceEngine.dictation) VoiceEngine.setDictation(false) else begin(true)
+        }
+        p.addView(dictBtn)
+
+        p.addView(ui.label("Feedback"))
+        vibrateBox = ui.check("Vibrate when a command is understood or not", act.prefs.getBoolean("vib", true))
+        vibrateBox.setOnCheckedChangeListener { _, c -> act.prefs.edit().putBoolean("vib", c).apply() }
+        cueBox = ui.check("Play a voice cue when a command is understood or not", act.prefs.getBoolean("cueCmd", true))
+        cueBox.setOnCheckedChangeListener { _, c -> act.prefs.edit().putBoolean("cueCmd", c).apply() }
+        p.addView(vibrateBox); p.addView(cueBox)
+    }
+
+    private fun enginePage(p: LinearLayout) {
         p.addView(ui.label("Voice language"))
         val langs = listOf("English" to "en", "Français" to "fr", "العربية" to "ar")
         val sp = Spinner(act)
@@ -93,17 +127,6 @@ class VoiceTab(act: MainActivity, ui: Ui) : Tab(act, ui) {
         selfBox.setOnCheckedChangeListener { _, c -> act.prefs.edit().putBoolean("ignoreSelf", c).apply() }
         p.addView(selfBox)
 
-        wakeBox = ui.check("Only react after a wake word", act.prefs.getBoolean("wakeOn", true))
-        wakeBox.setOnCheckedChangeListener { _, c -> act.prefs.edit().putBoolean("wakeOn", c).apply() }
-        wakeField = ui.field("Wake word", act.prefs.getString("wake", "computer") ?: "computer")
-        wakeField.addTextChangedListener(object : TextWatcher {
-            override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
-            override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
-            override fun afterTextChanged(s: Editable?) { act.prefs.edit().putString("wake", s?.toString() ?: "").apply() }
-        })
-        p.addView(wakeBox); p.addView(wakeField)
-        p.addView(ui.note("The wake word must be a common word the voice model knows, in the voice language (for example computer, ordinateur, كمبيوتر). If it never reacts, try another word. With the wake word on, only speech that starts with it is used and everything else is ignored silently. Say just the wake word and you hear \"Listening\"; your next sentence is then the command. With it off, everything you say is treated as a command."))
-
         p.addView(ui.label("Misheard words"))
         val fuzzyOpts = listOf("Off: only exact words" to 0, "Normal: fix clear slips such as coffee for copy (recommended)" to 1,
             "Forgiving: also fix bigger differences" to 2)
@@ -121,21 +144,23 @@ class VoiceTab(act: MainActivity, ui: Ui) : Tab(act, ui) {
         p.addView(fsp)
         p.addView(ui.note("When a command is not understood, a word that is close to a command word is replaced by it. English only."))
 
-        val autoBox = ui.check("Start voice commands automatically when I connect", act.prefs.getBoolean("voiceAuto", false))
-        autoBox.setOnCheckedChangeListener { _, c -> act.prefs.edit().putBoolean("voiceAuto", c).apply() }
-        p.addView(autoBox)
-        p.addView(ui.note("Works when you press Connect or use the Connect tile, because Android only lets the microphone start while the app is open. You can also start and stop voice commands from the \"Voice commands\" Quick Settings tile (edit your quick settings tiles to add it)."))
+    }
 
-        val punctBox = ui.check("Spoken punctuation in dictation (say comma, period, question mark, new line...)", act.prefs.getBoolean("dictPunct", true))
-        punctBox.setOnCheckedChangeListener { _, c -> act.prefs.edit().putBoolean("dictPunct", c).apply() }
-        p.addView(punctBox)
+    private fun wakePage(p: LinearLayout) {
+        wakeBox = ui.check("Only react after a wake word", act.prefs.getBoolean("wakeOn", true))
+        wakeBox.setOnCheckedChangeListener { _, c -> act.prefs.edit().putBoolean("wakeOn", c).apply() }
+        wakeField = ui.field("Wake word", act.prefs.getString("wake", "computer") ?: "computer")
+        wakeField.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun afterTextChanged(s: Editable?) { act.prefs.edit().putString("wake", s?.toString() ?: "").apply() }
+        })
+        p.addView(wakeBox); p.addView(wakeField)
+        p.addView(ui.note("The wake word must be a common word the voice model knows, in the voice language (for example computer, ordinateur, كمبيوتر). If it never reacts, try another word. With the wake word on, only speech that starts with it is used and everything else is ignored silently. Say just the wake word and you hear \"Listening\"; your next sentence is then the command. With it off, everything you say is treated as a command."))
 
-        dictBtn = ui.button("Start dictation (everything you say is typed)") {
-            if (VoiceEngine.dictation) VoiceEngine.setDictation(false) else begin(true)
-        }
-        p.addView(dictBtn)
+    }
 
-        p.addView(ui.label("What you can say"))
+    private fun commandsPage(p: LinearLayout) {
         p.addView(ui.note(
             "Keys: enter, tab, escape, space, backspace, delete, up, down, left, right, home, end, page up, page down, f 1 to f 12, numpad 5.\n" +
             "Symbols: slash, backslash, left bracket, right bracket, comma, period, minus, equals, semicolon, quote, backtick. " +
@@ -152,15 +177,8 @@ class VoiceTab(act: MainActivity, ui: Ui) : Tab(act, ui) {
             "The app: connect, disconnect, status (says whether you are connected), mute, unmute, toggle mute, gesture mode.\n" +
             "Other: \"control alt delete\".\n" +
             "Control: \"start dictation\", \"stop dictation\", \"stop listening\".\n" +
-            "Your own phrases from the Macros tab work too."))
+            "Your own phrases from Control, Macros work too."))
 
-        p.addView(ui.label("Feedback"))
-        vibrateBox = ui.check("Vibrate when a command is understood or not", act.prefs.getBoolean("vib", true))
-        vibrateBox.setOnCheckedChangeListener { _, c -> act.prefs.edit().putBoolean("vib", c).apply() }
-        cueBox = ui.check("Play a voice cue when a command is understood or not", act.prefs.getBoolean("cueCmd", true))
-        cueBox.setOnCheckedChangeListener { _, c -> act.prefs.edit().putBoolean("cueCmd", c).apply() }
-        p.addView(vibrateBox); p.addView(cueBox)
-        refresh()
     }
 
     private fun begin(dictation: Boolean) {

@@ -120,7 +120,7 @@ object WakeEngine {
 
             fun checkWake() {
                 if (wakeOn && wake.isNotEmpty() && Lexicon.available && !Lexicon.phraseKnown(wake))
-                    throw IOException("the wake word \"$wake\" is not in the voice model. Choose a common word in the Voice tab")
+                    throw IOException("the wake word \"$wake\" is not in the voice model. Choose a common word in the Voice tab, Wake word page")
             }
 
             /** The restricted command recogniser, rebuilt when the wake word, language or macros change. */

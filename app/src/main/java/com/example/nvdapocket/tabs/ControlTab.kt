@@ -26,6 +26,8 @@ import com.example.nvdapocket.ui.Ui
 
 class ControlTab(act: MainActivity, ui: Ui) : Tab(act, ui) {
     override val title = "Control"
+    override val pages = listOf("Gestures", "Keys", "Clipboard", "Macros")
+    private val macros = MacrosTab(act, ui)
 
     private val handler = Handler(Looper.getMainLooper())
     private val gcfg = GestureConfig.shared
@@ -36,7 +38,16 @@ class ControlTab(act: MainActivity, ui: Ui) : Tab(act, ui) {
     private val modToggles = HashMap<Int, ToggleButton>()
     private var syncing = false
 
-    override fun build(p: LinearLayout) {
+    override fun buildPage(i: Int, p: LinearLayout) {
+        when (i) {
+            0 -> gesturesPage(p)
+            1 -> keysPage(p)
+            2 -> clipboardPage(p)
+            else -> macros.build(p)
+        }
+    }
+
+    private fun gesturesPage(p: LinearLayout) {
         gcfg.load(act)
 
         // Gesture mode: the whole screen becomes the pad, so nothing else can be touched or scrolled by accident.
@@ -61,6 +72,9 @@ class ControlTab(act: MainActivity, ui: Ui) : Tab(act, ui) {
         val editor = GestureEditor(ui, gcfg, pad)
         p.addView(ui.button("Edit gestures (choose what each one does)") { editor.open() })
 
+    }
+
+    private fun keysPage(p: LinearLayout) {
         p.addView(ui.label("Live keyboard (tap here to type)"))
         capture = KeyCaptureView(act)
         capture.setBackgroundColor(0xFFE0E0E0.toInt())
@@ -78,8 +92,10 @@ class ControlTab(act: MainActivity, ui: Ui) : Tab(act, ui) {
         for (r in 0 until 2) p.addView(ui.row(*(1..6).map { holdKey("F${r * 6 + it}", 0x70 + r * 6 + it - 1) }.toTypedArray()))
         p.addView(ui.button("Send Ctrl+Alt+Delete") { Remote.sendJson(JSONObject().put("type", "send_SAS")) })
 
-        // ----- clipboard, both directions -----
-        p.addView(ui.label("Clipboard"))
+        p.addView(ui.button("Release all held keys") { releaseAll() })
+    }
+
+    private fun clipboardPage(p: LinearLayout) {
         p.addView(ui.button("Send phone clipboard to PC") {
             ui.toast(if (Remote.pushClipboard(act)) "Clipboard sent" else "Clipboard is empty or not connected")
         })
@@ -112,7 +128,6 @@ class ControlTab(act: MainActivity, ui: Ui) : Tab(act, ui) {
             ui.button("To clipboard") { deliverBox("clip") },
             ui.button("Clipboard + paste") { deliverBox("paste") },
             ui.button("Type it") { deliverBox("type") }))
-        p.addView(ui.button("Release all held keys") { releaseAll() })
     }
 
     override fun onResume() {
@@ -203,10 +218,6 @@ class ControlTab(act: MainActivity, ui: Ui) : Tab(act, ui) {
     }
 
     private fun releaseAll() {
-        fun walk(v: View) {
-            if (v is ToggleButton) v.isChecked = false
-            else if (v is ViewGroup) for (i in 0 until v.childCount) walk(v.getChildAt(i))
-        }
-        walk(panel)
+        modToggles.values.forEach { it.isChecked = false }
     }
 }

@@ -1,0 +1,129 @@
+================================================================================
+                       VOXLINK (NVDAPOCKET) - FEATURE IDEAS
+================================================================================
+
+App Overview:
+Voxlink is an Android accessibility remote controller for NVDA (NonVisual Desktop
+Access screen reader), connecting mobile devices to Windows PCs via NVDA Remote.
+It supports voice commands, dictation, gestures, macros, clipboard sync, and audio cues.
+
+Below is a structured list of practical, high-impact feature ideas and enhancements
+categorized by domain.
+
+--------------------------------------------------------------------------------
+1. VOICE CONTROL & SPEECH RECOGNITION ENHANCEMENTS
+--------------------------------------------------------------------------------
+- Smart Natural Language Commands (Local Intent Parsing):
+  Allow conversational phrasing rather than rigid commands (e.g., "jump to next
+  heading", "read the current window title", "close this tab", "mute NVDA").
+- Multi-Language Speech Engine Support:
+  Quick-switch between different offline Vosk language packs (Spanish, French,
+  Arabic, German, etc.) and automatic detection for online dictation.
+- Spoken Voice Feedback Confirmation:
+  Optional lightweight TTS readouts on the phone for actions performed when audio
+  cues are muted or ambiguous (e.g., speaking "Copied to PC clipboard").
+- Spoken Corrections in Dictation:
+  Hands-free editing commands during dictation such as "scratch that", "delete last word",
+  "new line", "capitalize that", and "select previous sentence".
+- Custom Wake Word Personalization:
+  Allow users to train or choose lighter wake phrases or push-to-talk hardware button
+  triggers (such as holding volume keys or power button double-tap).
+
+--------------------------------------------------------------------------------
+2. ACCESSIBILITY & AUDIO/HAPTIC EXPERIENCE
+--------------------------------------------------------------------------------
+- Custom Haptic Vibration Patterns:
+  Distinct haptic signatures for key events:
+  * Single crisp pulse: Key acknowledged / Command OK
+  * Double buzz: Connection lost or restored
+  * Triple pulse / long buzz: Command failure or server disconnect
+  * Subtle tick: Gesture recognized on GesturePad
+- NVDA Speech Audio Relay (Phone as Wireless Headset):
+  Stream NVDA's synthesiser speech audio directly to the phone's earpiece/Bluetooth
+  headphones over low-latency UDP or WebRTC, turning the phone into a wireless
+  screen reader receiver.
+- Sound Pack Selector / Theming:
+  Ability to choose between different audio cue sound sets (Classic NVDA sounds,
+  modern subtle tones, high-contrast chimes, or silent haptic-only mode).
+- Audio Ducking Management:
+  Automatically duck background audio (music/podcasts on phone) when voice commands
+  are listening or when connection alerts fire.
+
+--------------------------------------------------------------------------------
+3. GESTURE & TOUCHPAD ADVANCEMENTS
+--------------------------------------------------------------------------------
+- Virtual NumPad & Review Cursor Mode:
+  A dedicated tactile full-screen mode mimicking the desktop desktop NumPad
+  (NVDA review cursor: NumPad 7/8/9, 4/5/6, 1/2/3, 0/Insert), enabling full object
+  and screen review without a physical keyboard.
+- Multi-Finger Gesture Customization:
+  Support 2-finger, 3-finger, and 4-finger gestures (pinch, rotation, edge swipes)
+  mapped to custom NVDA key combinations or user macros.
+- Touch Screen Navigation / Virtual Trackpad:
+  Slide finger across the screen to route the mouse cursor on the PC, with NVDA
+  speaking whatever object is under the pointer (similar to NVDA mouse tracking).
+- Braille Screen Input (BSI) for Remote Typing:
+  Implement 6-dot braille chord input directly on the phone screen to type text
+  and keystrokes directly into the remote Windows PC.
+
+--------------------------------------------------------------------------------
+4. REMOTE MANAGEMENT & PRODUCTIVITY
+--------------------------------------------------------------------------------
+- Multiple PC Profiles & Quick Switcher:
+  Save multiple NVDA Remote server profiles (Home PC, Work Laptop, Headless Server)
+  with custom host, port, and key, switchable via 1 tap or voice command.
+- PC State & Telemetry Dashboard:
+  Display remote PC information retrieved via NVDA Remote or addon:
+  * Battery status / power mode
+  * Currently focused application and window title
+  * CapsLock / NumLock status
+  * NVDA mute / speech mode state
+- Smart Clipboard Hub:
+  * Multi-item clipboard history on phone ready to send to PC.
+  * Template snippets (frequently used email signatures, code snippets, canned responses).
+  * Auto-sync toggle with privacy/sensitive data pause mode.
+- Context-Aware Profiles (Per-App Layouts):
+  Automatically change active macros/gestures based on the active PC window
+  (e.g., YouTube/Media mode with play/pause/seek vs. Browser mode with heading jump keys).
+
+--------------------------------------------------------------------------------
+5. HARDWARE INTEGRATION & WEARABLES
+--------------------------------------------------------------------------------
+- WearOS Companion App:
+  Simple smartwatch tile and controls for blind users to pause speech, read time,
+  trigger dictation, or navigate slides during a presentation directly from their wrist.
+- Hardware Volume Button Remapping:
+  Option to use volume up/down buttons as next/previous line or tab keys when the
+  screen is locked or app is in the background.
+- External Bluetooth Keyboard Pass-Through:
+  Directly pass through Bluetooth keyboard inputs connected to the phone straight to
+  the PC with zero remap latency.
+
+--------------------------------------------------------------------------------
+6. AUTOMATION & ECOSYSTEM
+--------------------------------------------------------------------------------
+- Android Shortcuts & Quick Settings Tiles:
+  * Dedicated Quick Settings tiles for Connect/Disconnect, Dictate, and Mute NVDA.
+  * Home screen shortcuts for instant connection to specific saved PCs.
+- Tasker / MacroDroid / Android Intents Integration:
+  Expose Broadcast Receivers / Intents so external automation tools can trigger
+  NVDA commands (e.g., auto-connect to PC when joining home Wi-Fi).
+- Cloud & Local Backup/Restore:
+  Export and import complete app settings, custom gestures, and macros via JSON file
+  or encrypted backup to Google Drive / local storage.
+- Community Macro & Gesture Repository:
+  Allow sharing and importing community-created macro packs (e.g., "Developer Pack for VS Code",
+  "Office 365 Navigation Pack", "Audio Production / Reaper Pack").
+
+--------------------------------------------------------------------------------
+7. SECURITY & CONNECTIVITY RELIABILITY
+--------------------------------------------------------------------------------
+- QR Code Quick Pairing:
+  Scan a QR code generated by the NVDA Remote addon on the PC to instantly configure
+  and connect without typing hostnames, ports, and complex keys manually.
+- Smart Auto-Reconnect & Network Roaming:
+  Seamless handover between Wi-Fi and mobile cellular data without dropping
+  remote session state.
+- Biometric Protection:
+  Fingerprint / face unlock option before revealing saved NVDA server keys and passwords.
+================================================================================
