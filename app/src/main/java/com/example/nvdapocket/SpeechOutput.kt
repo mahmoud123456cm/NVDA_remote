@@ -11,7 +11,8 @@ import java.util.concurrent.atomic.AtomicInteger
 
 /** Everything about the phone's text-to-speech: the engine, the voice, speed and pitch, and the queue of speech from the PC. */
 object SpeechOutput {
-    @Volatile var enabled = true          // false = muted
+    @Volatile private var _enabled = true
+    val enabled: Boolean get() = _enabled
     var rate = 1f
     var pitch = 1f
 
@@ -134,7 +135,7 @@ object SpeechOutput {
     /** Restarts the speech engine, for example after the user changed the default in Android's own settings. */
     fun restart() { create() }
 
-    fun setEnabled(on: Boolean) { enabled = on; if (!on) tts?.stop() }
+    fun setEnabled(on: Boolean) { _enabled = on; if (!on) tts?.stop() }
 
     fun stopSpeaking() { tts?.stop() }
 
